@@ -1,7 +1,7 @@
 // DOM construction, OPML serialization, selection and drag mechanics.
 // Ported from Concord's ConcordEditor.
 import type { Outliner } from './outliner'
-import { escapeXml } from './util'
+import { escapeXml, escapeXmlAttribute } from './util'
 import { iconHtml, setIcon } from './icons'
 import { parseInert, renderInline } from './markup'
 import { sharedClipboard } from './clipboard'
@@ -172,11 +172,11 @@ export class Editor {
 
     let subheads: HTMLLIElement[]
     if (!flsubsonly) {
-      opml += tab() + '<outline text="' + escapeXml(text) + '"'
+      opml += tab() + '<outline text="' + escapeXmlAttribute(text) + '"'
       const attributes = getNodeAttributes(node)
       for (const name of Object.keys(attributes)) {
         if (name && name !== 'text' && attributes[name] !== undefined) {
-          opml += ' ' + name + '="' + escapeXml(attributes[name]) + '"'
+          opml += ' ' + name + '="' + escapeXmlAttribute(attributes[name]) + '"'
         }
       }
       subheads = childNodes(node)

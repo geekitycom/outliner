@@ -13,6 +13,12 @@ export function escapeXml(input: unknown): string {
   return s.replace(/[<>&"]/g, (ch) => XML_CHAR_MAP[ch])
 }
 
+/** Escape for an XML attribute. Tabs and line breaks need references there: a
+ *  parser reads bare ones back as spaces. */
+export function escapeXmlAttribute(input: unknown): string {
+  return escapeXml(input).replace(/[\t\n\r]/g, (c) => `&#${c.charCodeAt(0)};`)
+}
+
 /** 1-based substring (mirrors the original `stringMid`). */
 export function stringMid(s: string, ix: number, len: number): string {
   return s.substr(ix - 1, len)
