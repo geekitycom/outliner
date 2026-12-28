@@ -457,7 +457,8 @@ readonly is on.
 
 A key that makes your `opKeystroke` callback turn readonly on is refused as well. To
 save on each key press without losing it, turn readonly on and off again before the
-callback returns, or do it from an `input` listener.
+callback returns. Don't do it from an `input` listener: for a user who came from a
+field outside the outline, that ends an edit in the row at the first character.
 
 It is **deliberately outside the outline's cursor model** — arrow keys never
 land on it, and it's never part of `toOpml()` output (enabling or disabling

@@ -19,8 +19,8 @@ function failedToParse({ documentElement: root }: Document): boolean {
 }
 
 /**
- * Whether this is an outline: OPML, or a `<body>` that holds headlines or nothing. A web
- * page has a `<body>` too, and so do other formats.
+ * Whether this is an outline: OPML, a `<body>` that holds headlines, or an empty `<body>`
+ * on its own. A web page has a `<body>` too, and so do other formats.
  */
 function holdsOutline(doc: Document): boolean {
   const root = doc.documentElement.localName
@@ -28,7 +28,7 @@ function holdsOutline(doc: Document): boolean {
   const body = doc.querySelector('body')
   if (!body) return false
   if (Array.from(body.children).some((el) => el.tagName.toLowerCase() === 'outline')) return true
-  return root !== 'html' && body.children.length === 0 && !body.textContent?.trim()
+  return root === 'body' && body.children.length === 0 && !body.textContent?.trim()
 }
 
 /** Parse `xml`, or return null if it is not well-formed or not an outline. An app that
