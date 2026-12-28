@@ -64,6 +64,36 @@ test.describe('editing (global build)', () => {
     ])
   })
 
+  /** Load one headline, "a", and select it by its bullet. */
+  async function selectHeadline(page: Page) {
+    await page.goto('/e2e/fixtures/demo.html')
+    await page.locator('.concord-wrapper .node-icon').first().click()
+  }
+
+  test('Home, End and other keys that type nothing keep a selected headline', async ({ page }) => {
+    await selectHeadline(page)
+    for (const key of ['Home', 'End', 'PageUp', 'PageDown', 'Insert', 'Escape', 'F2', 'Shift', 'Alt']) {
+      await page.keyboard.press(key)
+      expect((await structure(page)).top, key).toEqual(['a'])
+    }
+    await page.keyboard.type('new')
+    expect((await structure(page)).top).toEqual(['new'])
+  })
+
+  test('an input method replaces a selected headline only once it writes something', async ({ page }) => {
+    await selectHeadline(page)
+    const ime = await page.context().newCDPSession(page)
+    await ime.send('Input.dispatchKeyEvent', {
+      type: 'rawKeyDown',
+      key: 'Process',
+      windowsVirtualKeyCode: 229,
+    })
+    expect((await structure(page)).top).toEqual(['a'])
+    await ime.send('Input.imeSetComposition', { text: '\u306b', selectionStart: 1, selectionEnd: 1 })
+    await ime.send('Input.insertText', { text: '\u65e5\u672c' })
+    expect((await structure(page)).top).toEqual(['\u65e5\u672c'])
+  })
+
   test('readonly blocks editing but keeps the text', async ({ page }) => {
     await page.goto('/e2e/fixtures/demo.html')
     await page.evaluate(() =>

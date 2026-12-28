@@ -259,6 +259,95 @@ describe('keydown dispatch: editing commands', () => {
   })
 })
 
+describe('keydown dispatch: only text replaces a selected headline', () => {
+  /** Press one key on the selected headline "a"; what the headline says after. */
+  function press(which: number, init: KeyboardEventInit) {
+    const o = mount(opml('<outline text="a"/><outline text="b"/>'))
+    o.pasteBin.focus()
+    o.clearChanged()
+    keydown(which, init)
+    return { o, text: o.op.getLineText(), changed: o.hasChanged() }
+  }
+
+  it.each<[string, number, KeyboardEventInit?]>([
+    ['Home', 36],
+    ['End', 35],
+    ['PageUp', 33],
+    ['PageDown', 34],
+    ['Insert', 45],
+    ['Escape', 27],
+    ['Clear', 12],
+    ['Pause', 19],
+    ['PrintScreen', 44],
+    ['ContextMenu', 93],
+    ['CapsLock', 20],
+    ['NumLock', 144],
+    ['ScrollLock', 145],
+    ['Shift', 16, { shiftKey: true }],
+    ['Control', 17, { ctrlKey: true }],
+    ['Alt', 18, { altKey: true }],
+    ['AltGraph', 225],
+    ['Meta', 91, { metaKey: true }],
+    ['F1', 112],
+    ['F12', 123],
+    ['F13', 124],
+    ['F24', 135],
+    ['AudioVolumeMute', 173],
+    ['MediaPlayPause', 179],
+    ['BrowserBack', 166],
+    ['LaunchMail', 180],
+    ['Convert', 28],
+    ['HangulMode', 21],
+    ['f', 70, { altKey: true }], // Alt-F opens a menu; it types nothing
+  ])('%s leaves the headline alone', (key, which, init) => {
+    const { o, text, changed } = press(which, { ...init, key })
+    expect(text).toBe('a')
+    expect(changed).toBe(false)
+    expect(o.isTextMode()).toBe(false)
+  })
+
+  it.each<[string, string, number, KeyboardEventInit?]>([
+    ['a Latin letter', 'a', 65],
+    ['a digit', '5', 53],
+    ['punctuation', '#', 222],
+    ['a space', ' ', 32],
+    ['an accented letter', '\u00e9', 50],
+    ['a Cyrillic letter', '\u0444', 65],
+    ['a letter the browser gives no code', '\u05d0', 0],
+    ['two characters from one Arabic key', '\u0644\u0627', 66],
+    ['a base letter with a combining mark', 'e\u0301', 69],
+    ['an emoji', '\u{1f600}', 231],
+    ['AltGr', '@', 81, { modifierAltGraph: true }],
+  ])('%s types over the headline', (_name, key, which, init) => {
+    const { o, text } = press(which, { ...init, key })
+    expect(text).toBe('')
+    expect(o.isTextMode()).toBe(true)
+  })
+
+  it.each<[string, string, number, KeyboardEventInit?]>([
+    ['a dead key', 'Dead', 222],
+    ['an input method on Windows', 'Process', 229],
+    ['an input method on macOS', 'k', 229],
+    ['a composition under way', 'k', 75, { isComposing: true }],
+    ['an on-screen keyboard', 'Unidentified', 229],
+  ])('%s keeps the text, selected, until something is composed', (_name, key, which, init) => {
+    const { o, text, changed } = press(which, { ...init, key })
+    expect(text).toBe('a')
+    expect(changed).toBe(false)
+    expect(o.isTextMode()).toBe(true)
+    expect(window.getSelection()!.toString()).toBe('a')
+  })
+
+  it('leaves the headline alone when the app captures the key', () => {
+    const o = mount(opml('<outline text="a"/>'))
+    o.setCallbacks({ opKeystroke: (e) => void (e.captured = true) })
+    o.pasteBin.focus()
+    keydown(KEY.a)
+    expect(o.op.getLineText()).toBe('a')
+    expect(o.isTextMode()).toBe(false)
+  })
+})
+
 describe('keydown dispatch: readonly and the keystroke callback', () => {
   it('a readonly outline still moves its cursor but refuses to be edited', () => {
     // Readonly is not "ignore the keyboard": the cursor has to keep moving or

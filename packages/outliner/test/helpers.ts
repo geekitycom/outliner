@@ -72,6 +72,25 @@ export const KEY = {
   rightBracket: 221,
 } as const
 
+/** The `event.key` a browser reports for each of the codes above. */
+const KEY_VALUES: Record<number, string> = {
+  [KEY.backspace]: 'Backspace',
+  [KEY.tab]: 'Tab',
+  [KEY.return]: 'Enter',
+  [KEY.escape]: 'Escape',
+  [KEY.left]: 'ArrowLeft',
+  [KEY.up]: 'ArrowUp',
+  [KEY.right]: 'ArrowRight',
+  [KEY.down]: 'ArrowDown',
+  [KEY.a]: 'a',
+  [KEY.x]: 'x',
+  [KEY.z]: 'z',
+  [KEY.comma]: ',',
+  [KEY.slash]: '/',
+  [KEY.leftBracket]: '[',
+  [KEY.rightBracket]: ']',
+}
+
 /**
  * Dispatch a real keydown where the outline's global dispatcher listens for
  * one — at `document`, which is where globals.ts binds `handleKeydown`.
@@ -96,7 +115,12 @@ export function keydown(
   init: KeyboardEventInit = {},
   target: EventTarget = document,
 ): KeyboardEvent {
-  const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+  const event = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    key: KEY_VALUES[which],
+    ...init,
+  })
   Object.defineProperty(event, 'which', { value: which })
   target.dispatchEvent(event)
   return event
