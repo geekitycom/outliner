@@ -252,12 +252,9 @@ export class Op {
     // which is true of every childless headline, so a click on any leaf used
     // to announce an expansion that could not possibly have happened.
     //
-    // Nothing downstream wanted the unconditional version. This method already
-    // skipped `markChanged()` on the same early return, so a no-op expand was
-    // never a document change; the desktop app's `opExpand` handler
-    // (apps/desktop/src/document.ts) only re-syncs the title bar from the
-    // changed flag, so it was doing nothing on those firings anyway. The
-    // callback now means what its name says: a headline expanded.
+    // This method also skips `markChanged()` on the same early return, so a
+    // no-op expand was never a document change. The callback now means what its
+    // name says: a headline expanded.
     if (!node.classList.contains('collapsed')) return
     if (triggerCallbacks) this.o.fireCallback('opExpand', this.setCursorContext(node))
     node.classList.remove('collapsed')
