@@ -1,7 +1,8 @@
 // DOM construction, OPML serialization, selection and drag mechanics.
 // Ported from Concord's ConcordEditor.
 import type { Outliner } from './outliner'
-import { escapeXml, escapeXmlAttribute } from './util'
+import { escapeXml } from './util'
+import { namespacesUsedBy, startTag, type Namespaces } from './namespaces'
 import { iconHtml, setIcon } from './icons'
 import { parseInert, renderInline } from './markup'
 import { sharedClipboard } from './clipboard'
@@ -12,9 +13,11 @@ import {
   closestNode,
   directChild,
   getNodeAttributes,
+  getNodeNamespaces,
   iconOf,
   nodeParents,
   setNodeAttributes,
+  setNodeNamespaces,
   textOf,
   wrapperOf,
   applyRange,
@@ -145,13 +148,16 @@ export class Editor {
         title = ''
       }
     }
-    let opml = '<?xml version="1.0"?>\n<opml version="2.0">\n<head>\n'
+    const { declarations } = this.o.state
+    const root = startTag('opml', { version: '2.0', ...declarations.opml })
+    const body = startTag('body', declarations.body, root.scope)
+    let opml = '<?xml version="1.0"?>\n' + root.xml + '>\n<head>\n'
     opml += '<title>' + escapeXml(title) + '</title>\n'
-    opml += '</head>\n<body>\n'
+    opml += '</head>\n' + body.xml + '>\n'
     if (target.classList.contains('concord-cursor')) {
-      opml += this.opmlLine(target as HTMLLIElement, 0, flsubsonly)
+      opml += this.opmlLine(target as HTMLLIElement, body.scope, 0, flsubsonly)
     } else {
-      for (const n of childNodes(target)) opml += this.opmlLine(n)
+      for (const n of childNodes(target)) opml += this.opmlLine(n, body.scope)
     }
     opml += '</body>\n</opml>\n'
     return opml
@@ -169,20 +175,17 @@ export class Editor {
     return this.unescape(html.match(/^([^]+)<br>\s*$/)?.[1] ?? html)
   }
 
-  opmlLine(node: HTMLLIElement, indent = 0, flsubsonly = false): string {
+  opmlLine(node: HTMLLIElement, scope: Namespaces, indent = 0, flsubsonly = false): string {
     const text = this.lineText(node)
     let opml = ''
     const tab = () => '\t'.repeat(indent)
 
     let subheads: HTMLLIElement[]
     if (!flsubsonly) {
-      opml += tab() + '<outline text="' + escapeXmlAttribute(text) + '"'
-      const attributes = getNodeAttributes(node)
-      for (const name of Object.keys(attributes)) {
-        if (name && name !== 'text' && attributes[name] !== undefined) {
-          opml += ' ' + name + '="' + escapeXmlAttribute(attributes[name]) + '"'
-        }
-      }
+      const attributes = Object.assign({ text }, getNodeAttributes(node), { text })
+      const tag = startTag('outline', attributes, scope, getNodeNamespaces(node))
+      opml += tab() + tag.xml
+      scope = tag.scope
       subheads = this.o.op.documentSubs(node)
       if (subheads.length === 0) {
         return opml + '/>\n'
@@ -193,7 +196,7 @@ export class Editor {
     }
 
     const childIndent = indent + 1
-    for (const sub of subheads) opml += this.opmlLine(sub, childIndent)
+    for (const sub of subheads) opml += this.opmlLine(sub, scope, childIndent)
 
     if (!flsubsonly) {
       opml += '\t'.repeat(childIndent) + '</outline>\n'
@@ -304,6 +307,7 @@ export class Editor {
       }
     }
     setNodeAttributes(node, attributes)
+    setNodeNamespaces(node, namespacesUsedBy(outline))
 
     const wrapper = document.createElement('div')
     wrapper.className = 'concord-wrapper type-icon'

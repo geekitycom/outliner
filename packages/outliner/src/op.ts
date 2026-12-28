@@ -6,6 +6,8 @@ import { UP, DOWN, LEFT, RIGHT, FLATUP, FLATDOWN, COMPUTED_HEAD_FIELDS } from '.
 import { NodeAttributes } from './attributes'
 import { NodeRef } from './noderef'
 import { escapeXml } from './util'
+import { declarationsOn, startTag } from './namespaces'
+import type { Declarations } from './namespaces'
 import { encodeQuotes, isAllowedUrl } from './markup'
 import { claim, drop, place } from './caret'
 import {
@@ -1464,21 +1466,26 @@ export class Op {
     const add = (s: string) => {
       opml += '\t'.repeat(indent) + s + '\n'
     }
+    const { declarations } = this.o.state
+    const opmlTag = startTag('opml', { version: '2.0', ...declarations.opml })
+    const headTag = startTag('head', declarations.head, opmlTag.scope)
+    const bodyTag = startTag('body', declarations.body, opmlTag.scope)
     add('<?xml version="1.0"?>')
-    add('<opml version="2.0">')
+    add(opmlTag.xml + '>')
     indent++
-    add('<head>')
+    add(headTag.xml + '>')
     indent++
     for (const name of Object.keys(head)) {
       if (head[name] !== undefined) {
-        add('<' + name + '>' + escapeXml(head[name]) + '</' + name + '>')
+        const field = startTag(name, declarations.fields[name] ?? {}, headTag.scope)
+        add(field.xml + '>' + escapeXml(head[name]) + '</' + field.name + '>')
       }
     }
     indent--
     add('</head>')
-    add('<body>')
+    add(bodyTag.xml + '>')
     indent++
-    for (const n of this.documentSubs(null)) opml += this.o.editor.opmlLine(n, indent)
+    for (const n of this.documentSubs(null)) opml += this.o.editor.opmlLine(n, bodyTag.scope, indent)
     indent--
     add('</body>')
     indent--
@@ -1507,12 +1514,22 @@ export class Op {
     // always present -- and always the first key, matching the order every
     // other load/save path produces -- even if <head> is missing or
     // malformed.
-    const titleEl = doc.querySelector('head > title, title')
-    const headers: OpmlHeaders = { title: titleEl?.textContent ?? '' }
     const head = doc.querySelector('head')
+    const titleEl =
+      Array.from(head?.children ?? []).find((child) => child.tagName === 'title') ??
+      doc.querySelector('title')
+    const headers: OpmlHeaders = { title: titleEl?.textContent ?? '' }
+    const body = doc.querySelector('body')
+    const declarations: Declarations = {
+      opml: declarationsOn(doc.documentElement),
+      head: declarationsOn(head),
+      body: declarationsOn(body),
+      fields: {},
+    }
     if (head) {
       for (const child of Array.from(head.children)) {
         const name = child.tagName
+        declarations.fields[name] = declarationsOn(child)
         // Computed fields are regenerated at save time (see
         // outlineToXml/COMPUTED_HEAD_FIELDS) -- consumed below for their
         // *effect* (expansion state, cursor restore), never stored as if the
@@ -1523,12 +1540,12 @@ export class Op {
       }
     }
     this.o.state.headers = headers
+    this.o.state.declarations = declarations
     // The one notification for "head data changed" on load -- also what
     // switches the title row from a stale previous document's title back to
     // this one's (see Outliner.fireHeadChange).
     this.o.fireHeadChange(this.getHeaders())
 
-    const body = doc.querySelector('body')
     if (body) {
       for (const outline of Array.from(body.children)) {
         if (outline.tagName.toLowerCase() === 'outline') {

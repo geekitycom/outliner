@@ -116,6 +116,19 @@ export function setNodeAttributes(li: Element, attrs: OpmlAttributes): void {
   }
 }
 
+/** What the prefixes in a headline's attributes meant in the file they came from
+ *  (see namespaces.ts). Kept on the element for the same reason: a clone pasted
+ *  into another document has to bring it along. */
+export function getNodeNamespaces(li: Element): Record<string, string> {
+  return JSON.parse(li.getAttribute('data-opml-ns') ?? '{}') as Record<string, string>
+}
+
+export function setNodeNamespaces(li: Element, namespaces: Record<string, string>): void {
+  if (Object.keys(namespaces).length > 0) {
+    li.setAttribute('data-opml-ns', JSON.stringify(namespaces))
+  }
+}
+
 // --- selection helpers ------------------------------------------------------
 
 /** Current selection Range if it lives inside a `.concord-node`, else null. */

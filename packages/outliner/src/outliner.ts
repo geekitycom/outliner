@@ -11,6 +11,7 @@ import type {
   OutlinerPrefs,
 } from './types'
 import { Editor } from './editor'
+import { NO_DECLARATIONS, type Declarations } from './namespaces'
 import { Op } from './op'
 import { Script } from './script'
 import { NodeRef } from './noderef'
@@ -31,6 +32,8 @@ export interface InstanceState {
   // its absence. Computed fields (`COMPUTED_HEAD_FIELDS`) are deliberately
   // never written here -- see `Op.outlineToXml`/`xmlToOutline`.
   headers: OpmlHeaders
+  /** The `xmlns` attributes of the loaded file, for the next save. */
+  declarations: Declarations
   renderMode?: boolean
   changed: boolean
   /** Goes up on every change, so a save can tell whether there were any since. */
@@ -109,6 +112,7 @@ export class Outliner {
       prefs: {},
       callbacks: {},
       headers: { title: '' },
+      declarations: NO_DECLARATIONS,
       renderMode: undefined,
       changed: false,
       revision: 0,
