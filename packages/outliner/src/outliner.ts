@@ -20,8 +20,9 @@ import { injectIconStyles } from './icons'
 import { installGlobals } from './globals'
 import { TitleRow } from './titleRow'
 import { parseXml } from './xml'
+import { textOf } from './dom'
 import { register } from './runtime'
-import { place, registerOutline, suspended } from './caret'
+import { holds, place, registerOutline, suspended } from './caret'
 import type { OutlineOwner } from './caret'
 
 /** The document at one moment, and how it was being looked at. */
@@ -189,6 +190,10 @@ export class Outliner {
       owns: (target) => this.root.contains(target) || this.pasteBin.contains(target),
       focus: () => {
         if (this.op.inTextMode()) {
+          // Already there, by a click: keep the caret where the click put it.
+          const cursor = this.op.getCursor()
+          const text = cursor && textOf(cursor)
+          if (text && holds(text)) return this.drainResume()
           this.op.focusCursor()
           this.editor.restoreSelection()
         } else {

@@ -14,7 +14,7 @@ export function closestNode(el: Element | null): HTMLLIElement | null {
 }
 
 /** The `.concord-node` ancestors of `el`, nearest first (excludes self). */
-export function nodeParents(el: Element): HTMLLIElement[] {
+export function nodeParents(el: Node): HTMLLIElement[] {
   const out: HTMLLIElement[] = []
   let p = el.parentElement
   while (p) {

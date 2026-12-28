@@ -400,13 +400,12 @@ export class Editor {
     return getConcordRange()
   }
 
+  /** Remember the selection for the headline it is in. That is not always the
+   *  cursor: a click has moved the cursor by the time the old headline loses focus. */
   saveSelection(): Range | null {
     const range = this.getSelection()
-    // No cursor: the headline losing the caret is on its way out of the page.
-    const cursor = this.o.op.getCursor()
-    if (range && cursor) {
-      this.o.state.nodeRanges.set(cursor, range.cloneRange())
-    }
+    const node = range && nodeParents(range.startContainer)[0]
+    if (node) this.o.state.nodeRanges.set(node, range.cloneRange())
     return range
   }
 
