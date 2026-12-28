@@ -1410,8 +1410,8 @@ export class Op {
     const before = this.snapshot()
     this.deleteSubs()
     this.insert(String(value), RIGHT)
-    this.o.state.change = before
     this.o.script.makeComment()
+    this.o.state.change = before
     this.go(LEFT, 1)
   }
 

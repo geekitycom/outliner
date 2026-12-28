@@ -16,14 +16,18 @@ export class Script {
   }
 
   makeComment(): boolean {
-    this.o.op.attributes.setOne('isComment', 'true')
-    this.o.op.getCursor()?.classList.add('concord-comment')
-    return true
+    return this.setComment(true)
   }
 
   unComment(): boolean {
-    this.o.op.attributes.setOne('isComment', 'false')
-    this.o.op.getCursor()?.classList.remove('concord-comment')
+    return this.setComment(false)
+  }
+
+  private setComment(on: boolean): boolean {
+    const { op } = this.o
+    if (op.attributes.getOne('isComment') !== String(on)) op.saveState()
+    op.attributes.setOne('isComment', String(on))
+    op.getCursor()?.classList.toggle('concord-comment', on)
     return true
   }
 
