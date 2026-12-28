@@ -793,6 +793,7 @@ export class Outliner {
     const { revision } = this.state
     const body = new URLSearchParams({ opml: this.toOpml(), id })
     const res = await fetch(saveUrl, { method: 'POST', body })
+    this.titleRowCtl.flush() // typed since, and not in what was posted
     if (res.ok && revision === this.state.revision) this.op.clearChanged()
     return res.json().catch(() => undefined)
   }
