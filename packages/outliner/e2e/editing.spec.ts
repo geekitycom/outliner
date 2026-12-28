@@ -228,6 +228,89 @@ test.describe('editing (global build)', () => {
     expect((await structure(page)).top).toEqual(['a', '3bbbb1', 'cccc2'])
   })
 
+  test('loading a file while a headline is dragged ends the drag', async ({ page }) => {
+    await page.goto('/e2e/fixtures/demo.html')
+    type W = {
+      outliner: { loadOpml(x: string): void; clearChanged(): void; hasChanged(): boolean }
+    }
+    const load = (...lines: string[]) =>
+      page.evaluate((body) => {
+        const { outliner } = window as unknown as W
+        outliner.loadOpml(`<opml version="2.0"><head/><body>${body}</body></opml>`)
+        outliner.clearChanged()
+      }, lines.map((line) => `<outline text="${line}"/>`).join(''))
+    const icon = async (i: number) => {
+      const box = (await page.locator('.concord-root .node-icon').nth(i).boundingBox())!
+      return [box.x + box.width / 2, box.y + box.height / 2] as const
+    }
+    await load('old1', 'old2', 'old3')
+    await page.mouse.click(...(await icon(0)))
+    await page.mouse.down()
+    await page.mouse.move(...(await icon(1)), { steps: 3 })
+    await expect(page.locator('.concord-root')).toHaveClass(/dragging/)
+
+    await load('new1', 'new2', 'new3')
+    await expect(page.locator('.concord-root')).not.toHaveClass(/dragging/)
+    await page.mouse.move(...(await icon(2)), { steps: 3 })
+    await page.mouse.up()
+    expect((await structure(page)).top).toEqual(['new1', 'new2', 'new3'])
+    expect(await page.evaluate(() => (window as unknown as W).outliner.hasChanged())).toBe(false)
+    await page.keyboard.press('ControlOrMeta+z')
+    expect((await structure(page)).top).toEqual(['new1', 'new2', 'new3'])
+  })
+
+  test.describe('a press on another headline, then typing', () => {
+    /** "aaaa", selected and not being typed in, then "bbbb" and "cccc". */
+    async function open(page: Page, contextMenu: boolean) {
+      await page.goto('/e2e/fixtures/demo.html')
+      await page.evaluate((contextMenu) => {
+        const { outliner } = window as unknown as {
+          outliner: { loadOpml(x: string): void; prefs(p: { contextMenu?: Element }): void }
+        }
+        outliner.loadOpml(
+          '<opml version="2.0"><head/><body><outline text="aaaa"/><outline text="bbbb"/><outline text="cccc"/></body></opml>',
+        )
+        const menu = document.createElement('ul')
+        menu.innerHTML = '<li><a href="#">Item</a></li>'
+        if (contextMenu) outliner.prefs({ contextMenu: menu })
+      }, contextMenu)
+    }
+    const press = async (page: Page, i: number, button: 'left' | 'middle' | 'right') => {
+      const text = page.locator('.concord-root .concord-text').nth(i)
+      const { width, height } = (await text.boundingBox())!
+      await text.click({ button, position: { x: width - 2, y: height / 2 } })
+    }
+
+    for (const button of ['middle', 'right'] as const) {
+      test(`${button} button: types there`, async ({ page }) => {
+        await open(page, false)
+        await press(page, 1, button)
+        await page.keyboard.press('End') // a right click may select a word
+        await page.keyboard.type('X')
+        expect((await structure(page)).top).toEqual(['aaaa', 'bbbbX', 'cccc'])
+      })
+    }
+
+    test('right button, with a contextMenu: selects it, and typing replaces it', async ({ page }) => {
+      await open(page, true)
+      await press(page, 1, 'right')
+      await expect(page.locator('.concord-node.selected')).toHaveText('bbbb')
+      await page.keyboard.type('X')
+      expect((await structure(page)).top).toEqual(['aaaa', 'X', 'cccc'])
+    })
+
+    test('left button, to close the contextMenu: leaves the caret where it was', async ({ page }) => {
+      await open(page, true)
+      await press(page, 1, 'right')
+      await press(page, 2, 'left')
+      await expect(page.locator('.concord-text:focus')).toHaveCount(0)
+      await expect(page.locator('.concord-node.selected')).toHaveText('bbbb')
+      await press(page, 2, 'left')
+      await page.keyboard.type('X')
+      expect((await structure(page)).top).toEqual(['aaaa', 'bbbb', 'ccccX'])
+    })
+  })
+
   // The caret stays between the same two characters, whether the markup around it
   // is on screen or not.
   for (const hoisted of [false, true]) {

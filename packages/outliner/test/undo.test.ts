@@ -289,3 +289,38 @@ it('setLineText marks the outline changed', () => {
   o.setLineText('b')
   expect(o.hasChanged()).toBe(true)
 })
+
+describe('undo of a comment', () => {
+  it.each([
+    ['Cmd-\\', (o: Outliner) => (o.pasteBin.focus(), keydown(KEY.backslash, { metaKey: true }))],
+    ['toggleComment()', (o: Outliner) => o.toggleComment()],
+    ['makeComment()', (o: Outliner) => o.makeComment()],
+  ])('made with %s leaves the edit before it', (_, comment) => {
+    const o = mount(opml('<outline text="a"/>'))
+    o.setLineText('edited')
+    comment(o)
+    expect(o.isComment()).toBe(true)
+    o.undo()
+    expect(text(o)).toEqual(['edited'])
+    expect(o.isComment()).toBe(false)
+    o.undo()
+    expect(o.isComment()).toBe(true)
+  })
+
+  it('taken away puts it back', () => {
+    const o = mount(opml('<outline text="a" isComment="true"/>'))
+    o.setLineText('edited')
+    o.unComment()
+    o.undo()
+    expect(text(o)).toEqual(['edited'])
+    expect(o.isComment()).toBe(true)
+  })
+
+  it('leaves the edit before a makeComment() that had nothing to do', () => {
+    const o = mount(opml('<outline text="a" isComment="true"/>'))
+    o.setLineText('edited')
+    o.makeComment()
+    o.undo()
+    expect(text(o)).toEqual(['a'])
+  })
+})

@@ -69,6 +69,7 @@ export const KEY = {
   comma: 188,
   slash: 191,
   leftBracket: 219,
+  backslash: 220,
   rightBracket: 221,
 } as const
 
@@ -88,6 +89,7 @@ const KEY_VALUES: Record<number, string> = {
   [KEY.comma]: ',',
   [KEY.slash]: '/',
   [KEY.leftBracket]: '[',
+  [KEY.backslash]: '\\',
   [KEY.rightBracket]: ']',
 }
 
