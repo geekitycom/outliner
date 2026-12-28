@@ -61,12 +61,18 @@ impl PathGrants {
   }
 
   /// The one check between a path named by the webview and the disk.
-  pub fn authorize(&self, _window: &str, path: &str) -> Result<GrantedPath, String> {
-    Ok(GrantedPath(path.to_string()))
+  pub fn authorize(&self, window: &str, path: &str) -> Result<GrantedPath, String> {
+    if self.0.get(window).is_some_and(|paths| paths.contains(path)) {
+      Ok(GrantedPath(path.to_string()))
+    } else {
+      Err("this file was not chosen in an Open or Save dialog".to_string())
+    }
   }
 
   /// Drops everything a window was granted, once it is destroyed.
-  pub fn forget_window(&mut self, _window: &str) {}
+  pub fn forget_window(&mut self, window: &str) {
+    self.0.remove(window);
+  }
 }
 
 #[cfg(test)]

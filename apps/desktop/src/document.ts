@@ -13,10 +13,8 @@ import type { Outliner } from '@andrewshell/outliner'
 import { EMPTY_OPML } from '@andrewshell/outliner'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { open, save, message } from '@tauri-apps/plugin-dialog'
+import { message } from '@tauri-apps/plugin-dialog'
 import { confirmDiscard } from './modal'
-
-const OPML_FILTERS = [{ name: 'OPML', extensions: ['opml', 'xml'] }]
 
 // Assigned once by initDocument(); every other export assumes it has run
 // first, same precondition as calling any other method on a torn-down
@@ -235,6 +233,25 @@ export async function confirmQuit(): Promise<boolean> {
 }
 
 /**
+ * Asks Rust to show a native file dialog, and returns the chosen path or null.
+ *
+ * Rust runs the dialog, rather than this side calling the dialog plugin, so
+ * that Rust learns which paths the user chose. read_file, write_file and
+ * open_path_in_new_tab refuse any other path (see src-tauri/src/grants.rs).
+ */
+async function pickPath(
+  command: 'pick_open_path' | 'pick_save_path',
+  args?: { currentPath: string | null },
+): Promise<string | null> {
+  try {
+    return await invoke<string | null>(command, args)
+  } catch (err) {
+    await reportError('choose', 'file', err)
+    return null
+  }
+}
+
+/**
  * Reads `path` from disk and loads it into *this* window in place, on the
  * assumption that whatever was here before is safe to discard (callers are
  * responsible for that: either it's an untouched blank document, or this is
@@ -266,7 +283,9 @@ async function loadFromDisk(path: string): Promise<void> {
 /**
  * Loads `path` at window startup — main.ts calls this when it finds a
  * `?path=` query param, which is how a window created by Open (see below)
- * or by a future "open with" integration learns what to load. No
+ * learns what to load. The query string is not proof of anything: Rust granted
+ * this window the path when it built it, and read_file refuses one it did not.
+ * A future "open with" integration has to record its grant the same way. No
  * confirmClose() guard: the window just booted, so there's nothing in it
  * yet to discard.
  */
@@ -288,8 +307,8 @@ export async function openPathAtBoot(path: string): Promise<void> {
  *   not discarding this window's content, just not touching it.
  */
 export async function openDocument(): Promise<void> {
-  const selected = await open({ filters: OPML_FILTERS })
-  if (typeof selected !== 'string') return // dialog cancelled
+  const selected = await pickPath('pick_open_path')
+  if (selected === null) return // dialog cancelled
 
   if (currentPath === null && !isDirty()) {
     await loadFromDisk(selected)
@@ -318,8 +337,8 @@ export async function saveDocument(): Promise<boolean> {
 }
 
 export async function saveDocumentAs(): Promise<boolean> {
-  const selected = await save({ defaultPath: currentPath ?? undefined, filters: OPML_FILTERS })
-  if (!selected) return false // dialog cancelled
+  const selected = await pickPath('pick_save_path', { currentPath })
+  if (selected === null) return false // dialog cancelled
 
   // Give the saved file a sensible <head><title> when it doesn't have one of
   // its own — but never overwrite a title the user set.

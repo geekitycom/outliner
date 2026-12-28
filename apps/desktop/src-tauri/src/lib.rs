@@ -1,8 +1,3 @@
-// Reading and writing a user-chosen path (from the native open/save dialogs)
-// with tauri-plugin-fs would need a blanket "**" filesystem scope, since a
-// dialog-picked path isn't covered by any narrower scope. These two commands
-// are a much smaller grant: plain std::fs, with io errors mapped to strings
-// for the frontend to surface via the dialog plugin's message().
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use std::collections::HashMap;
 
@@ -12,13 +7,15 @@ use std::collections::HashMap;
 // (the dirty map, the live window labels), asks `flow::advance` what to do,
 // and carries out the `Step`s it hands back. It decides nothing itself.
 mod flow;
-#[allow(dead_code)]
 mod grants;
+use grants::{GrantedPath, PathGrants};
+use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{Emitter, Manager, WebviewUrl};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
 // Native window tabs (grouping windows into one tab bar) has no tao/Tauri
 // API of its own — see the "why native tabs needed raw AppKit" design note
@@ -31,14 +28,85 @@ use objc2::MainThreadMarker;
 #[cfg(target_os = "macos")]
 use objc2_app_kit::{NSWindow, NSWindowOrderingMode};
 
+/// Which files each window may touch. See grants.rs for the rules.
+struct Grants(Mutex<PathGrants>);
+
+/// Checks a path named by `window`'s webview. Every command that takes a path
+/// goes through here. `window` is the webview that made the call, as resolved
+/// by Tauri, never a label the webview passed in.
+fn authorize(window: &tauri::WebviewWindow, path: &str) -> Result<GrantedPath, String> {
+  window.state::<Grants>().0.lock().unwrap().authorize(window.label(), path)
+}
+
+// Plain std::fs rather than tauri-plugin-fs, whose scopes are path patterns
+// declared up front. A path the user has yet to pick fits none short of "**".
+// Errors are strings for the frontend to show with the dialog plugin's
+// message().
 #[tauri::command]
-fn read_file(path: String) -> Result<String, String> {
-  std::fs::read_to_string(path).map_err(|e| e.to_string())
+fn read_file(window: tauri::WebviewWindow, path: String) -> Result<String, String> {
+  std::fs::read_to_string(authorize(&window, &path)?).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn write_file(path: String, contents: String) -> Result<(), String> {
-  std::fs::write(path, contents).map_err(|e| e.to_string())
+fn write_file(window: tauri::WebviewWindow, path: String, contents: String) -> Result<(), String> {
+  std::fs::write(authorize(&window, &path)?, contents).map_err(|e| e.to_string())
+}
+
+/// Shows the Open dialog and grants `window` the file the user picks. Returns
+/// `None` if they cancel.
+///
+/// This and `pick_save_path` run the dialog here, instead of the frontend
+/// calling the dialog plugin, because a path the frontend reported back would
+/// prove nothing about who chose it.
+///
+/// Both are async because the plugin's blocking calls must stay off the main
+/// thread, which has to be free to draw the dialog.
+#[tauri::command]
+async fn pick_open_path(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+  let dialog = opml_dialog(&window);
+  // As in the plugin's own `open` command, which sets no parent on Linux.
+  #[cfg(any(windows, target_os = "macos"))]
+  let dialog = dialog.set_parent(&window);
+  grant_picked(&window, dialog.blocking_pick_file())
+}
+
+/// Shows the Save dialog and grants `window` the path the user picks, which
+/// may not exist yet. It starts at `current_path`, the document's own file,
+/// and ignores one this window was not granted: otherwise a script could
+/// suggest a sensitive file and wait for the user to press Return.
+#[tauri::command]
+async fn pick_save_path(window: tauri::WebviewWindow, current_path: Option<String>) -> Result<Option<String>, String> {
+  let mut dialog = opml_dialog(&window).set_parent(&window);
+  if let Some(current) = current_path.and_then(|path| authorize(&window, &path).ok()) {
+    let current: &Path = current.as_ref();
+    if let (Some(directory), Some(name)) = (current.parent(), current.file_name()) {
+      dialog = dialog.set_directory(directory).set_file_name(name.to_string_lossy());
+    }
+  }
+  grant_picked(&window, dialog.blocking_save_file())
+}
+
+fn opml_dialog(window: &tauri::WebviewWindow) -> FileDialogBuilder<tauri::Wry> {
+  window.dialog().file().add_filter("OPML", &["opml", "xml"])
+}
+
+/// Records what the user picked in a native dialog.
+fn grant_picked(window: &tauri::WebviewWindow, picked: Option<FilePath>) -> Result<Option<String>, String> {
+  let Some(picked) = picked else {
+    return Ok(None);
+  };
+  let path = picked.simplified().into_path().map_err(|e| e.to_string())?;
+  let path = path
+    .to_str()
+    .ok_or("the file's path is not valid UTF-8")?
+    .to_string();
+  window
+    .state::<Grants>()
+    .0
+    .lock()
+    .unwrap()
+    .grant_chosen(window.label(), path.clone());
+  Ok(Some(path))
 }
 
 /// Monotonic counter for new window labels ("win-1", "win-2", ...). Tauri
@@ -309,6 +377,7 @@ fn run_flow(app: &tauri::AppHandle, input: flow::Input) {
 /// `openDocument()` (document.ts) has already closed.
 #[tauri::command]
 fn open_path_in_new_tab(app: tauri::AppHandle, window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+  let path = authorize(&window, &path)?;
   create_document_window(&app, Some(&path), Some(&window)).map_err(|e| e.to_string())
 }
 
@@ -348,12 +417,19 @@ fn focused_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
 /// else runs.
 fn create_document_window(
   app: &tauri::AppHandle,
-  path: Option<&str>,
+  path: Option<&GrantedPath>,
   group_with: Option<&tauri::WebviewWindow>,
 ) -> tauri::Result<()> {
   let label = app.state::<WindowCounter>().next_label();
   let url = match path {
-    Some(p) => format!("index.html?path={}", utf8_percent_encode(p, NON_ALPHANUMERIC)),
+    Some(path) => {
+      // Before the window exists, since its script reads the file as it boots.
+      app.state::<Grants>().0.lock().unwrap().share(path, &label);
+      format!(
+        "index.html?path={}",
+        utf8_percent_encode(path.as_str(), NON_ALPHANUMERIC)
+      )
+    }
     None => "index.html".to_string(),
   };
   let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
@@ -1048,6 +1124,7 @@ pub fn run() {
       app.manage(WindowCounter(AtomicU32::new(1)));
       app.manage(DirtyWindows(Mutex::new(HashMap::new())));
       app.manage(PendingFlow(Mutex::new(None)));
+      app.manage(Grants(Mutex::default()));
       #[cfg(target_os = "macos")]
       app.manage(TabGroupSeen(Mutex::new(HashMap::new())));
 
@@ -1180,6 +1257,7 @@ pub fn run() {
         // window left to prompt in, and a destroyed webview can't clean up
         // after itself — so this has to happen here, not in the frontend.
         window.state::<DirtyWindows>().0.lock().unwrap().remove(window.label());
+        window.state::<Grants>().0.lock().unwrap().forget_window(window.label());
       }
       // The drag-out backstop for assert_tab_bar_visible — see
       // assert_tab_bar_visible_on_focus's doc comment for the full
@@ -1193,6 +1271,8 @@ pub fn run() {
       }
     })
     .invoke_handler(tauri::generate_handler![
+      pick_open_path,
+      pick_save_path,
       read_file,
       write_file,
       open_path_in_new_tab,
