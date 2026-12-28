@@ -183,9 +183,13 @@ export class TitleRow {
     this.release = null
     // Written before the caret goes back: that can put the focus straight back
     // on this field, and the edit it begins would take this text as its own.
-    this.write()
-    this.editTarget = null
-    release()
+    try {
+      this.write()
+    } finally {
+      // Even if the host's opHeadChange throws: nothing else can release this.
+      this.editTarget = null
+      release()
+    }
     // The view may have moved on while the edit held the row still.
     this.refresh()
   }

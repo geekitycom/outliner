@@ -472,6 +472,28 @@ describe('title row (opt-in via prefs.titleRow)', () => {
     expect(o.hasChanged()).toBe(true)
   })
 
+  it('gives the caret back even if the host fails on the title change', () => {
+    const o = mount(opmlTitled('T', '<outline text="a"/>'))
+    o.prefs({ titleRow: true })
+    o.setCallbacks({
+      opHeadChange: () => {
+        throw new Error('host')
+      },
+    })
+    const errors: string[] = []
+    const onError = (e: ErrorEvent) => {
+      errors.push(e.message)
+      e.preventDefault()
+    }
+    window.addEventListener('error', onError)
+    editTitleRow(o, 'New title', 'Enter')
+    window.removeEventListener('error', onError)
+
+    expect(errors).toHaveLength(1)
+    expect(o.getTitle()).toBe('New title')
+    expect(o.eventsEnabled()).toBe(true)
+  })
+
   it('turning the row off mid-edit keeps what was typed', () => {
     const { o, el } = savedMidEdit()
     el.textContent = 'Budget 2027'
