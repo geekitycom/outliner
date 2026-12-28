@@ -92,6 +92,50 @@ test.describe('editing (global build)', () => {
     await ime.send('Input.imeSetComposition', { text: '\u306b', selectionStart: 1, selectionEnd: 1 })
     await ime.send('Input.insertText', { text: '\u65e5\u672c' })
     expect((await structure(page)).top).toEqual(['\u65e5\u672c'])
+    await page.keyboard.press('ControlOrMeta+z')
+    expect((await structure(page)).top).toEqual(['a'])
+  })
+
+  test('every way of changing text marks the outline changed, and moving about does not', async ({ page }) => {
+    await page.goto('/e2e/fixtures/demo.html')
+    type W = { outliner: { setLineText(t: string): void; clearChanged(): void; hasChanged(): boolean } }
+    const reset = () =>
+      page.evaluate(() => {
+        const { outliner } = window as unknown as W
+        outliner.setLineText('one two')
+        outliner.clearChanged()
+      })
+    const changed = () => page.evaluate(() => (window as unknown as W).outliner.hasChanged())
+    await page.locator('.concord-text').first().click()
+
+    for (const key of ['Home', 'End', 'ArrowLeft', 'ArrowRight', 'Shift+ArrowLeft', 'Escape']) {
+      await reset()
+      await page.keyboard.press(key)
+      expect(await changed(), key).toBe(false)
+    }
+    for (const key of ['Backspace', 'Delete', 'ControlOrMeta+x', 'x']) {
+      await reset()
+      await page.keyboard.press('ControlOrMeta+a')
+      expect(await changed(), 'selecting').toBe(false)
+      await page.keyboard.press(key)
+      expect(await changed(), key).toBe(true)
+    }
+    await reset()
+    await page.keyboard.press('End')
+    await page.keyboard.insertText('\u{1f600}') // an emoji picker or dictation: no key press
+    expect(await changed()).toBe(true)
+  })
+
+  test('moving the caret does not use up the undo', async ({ page }) => {
+    await page.goto('/e2e/fixtures/demo.html')
+    await page.locator('.concord-text').first().click()
+    await page.keyboard.press('End')
+    await page.keyboard.type('bc')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ControlOrMeta+z')
+    expect((await structure(page)).top).toEqual(['abc'])
   })
 
   test('readonly blocks editing but keeps the text', async ({ page }) => {
