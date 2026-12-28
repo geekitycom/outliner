@@ -13,6 +13,11 @@ export const IS_MOBILE = /Android|webOS|iPhone|iPad|iPod|BlackBerry/i.test(
   typeof navigator !== 'undefined' ? navigator.userAgent : '',
 )
 
+/** True on macOS and iOS, where Alt (Option) types characters. */
+export const IS_MAC = /Mac/.test(
+  typeof navigator !== 'undefined' ? navigator.userAgent : '',
+)
+
 /**
  * This package's version. Kept in sync with package.json by release-please via
  * the trailing annotation — do not edit the annotation comment.

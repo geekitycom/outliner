@@ -1,11 +1,32 @@
 // Global keydown command dispatch. Ported from the document keydown handler in
 // the original concord.js IIFE.
 import { getKeystroke, beep } from './util'
-import { UP, DOWN, LEFT, RIGHT, IS_MOBILE } from './constants'
+import { UP, DOWN, LEFT, RIGHT, IS_MAC, IS_MOBILE } from './constants'
 import { outlinerForRoot } from './runtime'
 import { owner } from './caret'
+import { applyRange, textOf } from './dom'
 import { iconHtml } from './icons'
 import type { KeystrokeEvent } from './types'
+
+/**
+ * What a key press is about to put in the headline: `text`, nothing at all, or
+ * `composing` when an input method, a dead key or an on-screen keyboard has it
+ * and only what follows will tell.
+ *
+ * Read from `key`, never from `which`: codes do not separate the keys that type
+ * from the ones that do not, and some layouts have letters with no code.
+ */
+function typedBy(event: KeyboardEvent): 'text' | 'composing' | 'nothing' {
+  if (event.metaKey || event.ctrlKey) return 'nothing'
+  const { key } = event
+  if (['Dead', 'Process', 'Unidentified'].includes(key)) return 'composing'
+  // Every other key that is not text has a name: `Home`, `F1`, `AudioVolumeUp`.
+  if (!key || /^[A-Z][A-Za-z0-9]+$/.test(key)) return 'nothing'
+  if (event.isComposing || event.which === 229) return 'composing'
+  // Alt types a character on a Mac. Elsewhere it opens a menu.
+  if (event.altKey && !IS_MAC && !event.getModifierState('AltGraph')) return 'nothing'
+  return 'text'
+}
 
 export function handleKeydown(event: KeyboardEvent): void {
   // The whole gate, in one question: keystrokes are outline commands only while
@@ -40,7 +61,6 @@ export function handleKeydown(event: KeyboardEvent): void {
   const kev: KeystrokeEvent = { keystroke: keystrokeString, captured: false, domEvent: event }
   o.fireKeystroke(kev)
   let keyCaptured = kev.captured
-  const commandKey = event.metaKey || event.ctrlKey
 
   switch (keystrokeString) {
     case 'backspace':
@@ -312,25 +332,28 @@ export function handleKeydown(event: KeyboardEvent): void {
         op.runSelection()
       }
       break
-
-    default:
-      keyCaptured = false
   }
 
-  if (!keyCaptured) {
-    if (which >= 32 && (which < 112 || which > 123) && which < 1000 && !commandKey) {
-      const node = op.getCursor()
-      if (!node) return
-      if (op.inTextMode()) {
-        if (!node.classList.contains('dirty')) op.saveState()
-        node.classList.add('dirty')
-      } else {
-        op.setTextMode(true)
-        op.saveState()
-        o.editor.edit(node, true)
-        node.classList.add('dirty')
-      }
-      op.markChanged()
-    }
+  if (keyCaptured) return
+  const typed = typedBy(event)
+  const node = op.getCursor()
+  if (typed === 'nothing' || !node) return
+  if (op.inTextMode()) {
+    if (!node.classList.contains('dirty')) op.saveState()
+    node.classList.add('dirty')
+    op.markChanged()
+    return
+  }
+  op.setTextMode(true)
+  op.saveState()
+  node.classList.add('dirty')
+  if (typed === 'text') {
+    o.editor.edit(node, true)
+    op.markChanged()
+  } else {
+    // Nothing may come of it, so leave the old text for the browser to replace.
+    const all = document.createRange()
+    all.selectNodeContents(textOf(node)!)
+    applyRange(all)
   }
 }
