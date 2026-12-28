@@ -171,6 +171,11 @@ export function holds(el: Element): boolean {
   return typeof document !== 'undefined' && document.activeElement === el
 }
 
+/** Who gets the caret back when the topmost claim is released. */
+export function heir(): CaretOwner {
+  return stack[stack.length - 2]?.owner ?? { kind: 'none' }
+}
+
 function onFocusIn(event: FocusEvent): void {
   if (claimInForce()) return
   const target = event.target
@@ -229,15 +234,18 @@ export function unregisterOutline(root: HTMLElement): void {
  * The disposable is idempotent, and releasing out of order is safe: the entry
  * is removed wherever it sits rather than popped, so an early release can't
  * strand a claim made after it.
+ *
+ * A claimant that is losing the caret already says so with `next`, the element that
+ * is getting it. If that is another owner's, the caret stays there.
  */
-export function claim(o: CaretOwner): () => void {
+export function claim(o: CaretOwner): (next?: EventTarget | null) => void {
   const entry: Entry = { owner: o }
   transition(() => {
     stack.push(entry)
   })
   focusOwner(o)
   let released = false
-  return () => {
+  return (next) => {
     if (released) return
     released = true
     const i = stack.indexOf(entry)
@@ -252,7 +260,7 @@ export function claim(o: CaretOwner): () => void {
     // blurred), and the owner underneath expects to be put back the way it
     // likes -- for an outline that means its cursor or its pasteBin, not
     // wherever the claimant left things.
-    if (wasTop) restore()
+    if (wasTop) restore(next)
   }
 }
 
@@ -285,11 +293,14 @@ export function place(el: HTMLElement): boolean {
   return typeof document === 'undefined' || document.activeElement === el
 }
 
-/** Let go of `el`, if it is holding the caret. */
+/** Let go of `el`, if it is holding the caret. The selection goes with it: an emoji
+ *  picker or dictation writes there even when nothing has the focus. */
 export function drop(el: Element): void {
   if (typeof document === 'undefined') return
   if (document.activeElement !== el) return
   ;(el as HTMLElement).blur?.()
+  const selection = window.getSelection()
+  if (selection?.anchorNode && el.contains(selection.anchorNode)) selection.removeAllRanges()
 }
 
 /**
@@ -307,9 +318,10 @@ export function drop(el: Element): void {
  * landing on the *body* is not another owner holding it: that is where a bare
  * blur leaves things, and it is precisely when the owner should be put back.
  */
-export function restore(): void {
+export function restore(next?: EventTarget | null): void {
   const current = owner()
-  const actual = actualOwner()
+  // While the browser moves the caret, nothing has it yet.
+  const actual = next instanceof Element ? ownerOf(next) : actualOwner()
   if (actual.kind !== 'none' && !sameOwner(actual, current)) return
   focusOwner(current)
 }

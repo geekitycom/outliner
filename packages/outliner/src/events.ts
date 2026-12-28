@@ -8,7 +8,7 @@ import { IS_MOBILE } from './constants'
 // boolean anyone could switch back on for everyone (docs/adr/0002).
 import { place, suspended } from './caret'
 import { sharedClipboard } from './clipboard'
-import { closestNode, textOf } from './dom'
+import { closestNode, refuseInput, textOf } from './dom'
 import { isAllowedUrl } from './markup'
 
 function wrapperFromTarget(target: Element): Element | null {
@@ -161,12 +161,36 @@ export function bindEvents(o: Outliner): void {
   }
   root.addEventListener('contextmenu', onContextMenu)
 
+  // --- typing ---------------------------------------------------------------
+  // Heard from the browser, not guessed from key presses: a cut, dictation or an
+  // emoji picker changes text with no key press that says so. `dirty` marks a
+  // headline whose text from before this run of typing is already saved for undo.
+  // Saved only once text does change: Backspace at the start of a line announces
+  // itself and then does nothing, and must not use up the undo.
+  refuseInput(root, readonly)
+  root.addEventListener('beforeinput', (e) => {
+    if (suspended() || readonly()) return
+    const node = closestNode(e.target as Element)
+    if (!node || node.classList.contains('dirty')) return
+    o.state.beforeTyping = op.snapshot()
+  })
+
+  // Not refused while readonly: a change that gets here was made before that.
+  root.addEventListener('input', (e) => {
+    if (suspended()) return
+    if (o.state.beforeTyping) {
+      o.state.change = o.state.beforeTyping
+      o.state.beforeTyping = null
+      closestNode(e.target as Element)?.classList.add('dirty')
+    }
+    op.markChanged()
+  })
+
   // --- blur / focusout ------------------------------------------------------
   root.addEventListener('focusout', (e) => {
     if (suspended()) return
     const target = e.target as Element
     if (!target.classList.contains('concord-text')) return
-    if (readonly()) return
     if ((target as HTMLElement).innerHTML.match(/^\s*<br>\s*$/)) {
       ;(target as HTMLElement).innerHTML = ''
     }
@@ -262,12 +286,14 @@ export function bindEvents(o: Outliner): void {
       }
       return
     }
-    if (e.button === 0) {
+    const textEl = target.closest('.concord-text')
+    // The browser puts the caret where any button is pressed, so the cursor has to
+    // follow. With a menu of the app's own, `onContextMenu` selects the headline.
+    if (e.button === 0 || (textEl && !(e.button === 2 && o.prefs().contextMenu))) {
       if (o.state.dropdown) {
         editor.hideContextMenu()
-        return
+        if (e.button === 0) return
       }
-      const textEl = target.closest('.concord-text')
       if (textEl) {
         const node = closestNode(textEl)
         if (node) {

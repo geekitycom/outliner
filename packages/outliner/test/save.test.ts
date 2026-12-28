@@ -53,6 +53,49 @@ describe('save()', () => {
     expect(o.hasChanged()).toBe(true)
   })
 
+  it('leaves the outline changed when a title was typed into during the request', async () => {
+    const { o, posted, resolve } = saving()
+    const el = o.container.querySelector<HTMLElement>('.concord-title-row .concord-text')!
+    el.focus()
+    el.textContent = 'Budget'
+    const done = o.save('id', '/save')
+    el.textContent = 'Budget 2027'
+    resolve(new Response('{}'))
+    await done
+    expect(posted()).toContain('<title>Budget</title>')
+    expect(o.hasChanged()).toBe(true)
+    expect(document.activeElement).toBe(el)
+    el.blur()
+  })
+
+  it('leaves the outline changed when setLineText() ran during the request', async () => {
+    const { o, resolve } = saving()
+    const done = o.save('id', '/save')
+    o.setLineText('c')
+    resolve(new Response('{}'))
+    await done
+    expect(o.hasChanged()).toBe(true)
+  })
+
+  it('leaves the outline changed when an edit was undone during the request', async () => {
+    const { o, resolve } = saving()
+    const done = o.save('id', '/save')
+    o.undo()
+    resolve(new Response('{}'))
+    await done
+    expect(o.hasChanged()).toBe(true)
+    expect(o.toOpml()).toContain('text="a"')
+  })
+
+  it('marks it unchanged when only the render mode changed during the request', async () => {
+    const { o, resolve } = saving()
+    const done = o.save('id', '/save')
+    o.setRenderMode(false)
+    resolve(new Response('{}'))
+    await done
+    expect(o.hasChanged()).toBe(false)
+  })
+
   it('leaves the outline changed when it was edited during the request', async () => {
     const { o, posted, resolve } = saving()
     const done = o.save('id', '/save')

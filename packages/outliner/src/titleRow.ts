@@ -38,8 +38,8 @@
 // and the reason is written out there.
 import type { Outliner } from './outliner'
 import { iconHtml } from './icons'
-import { textOf } from './dom'
-import { claim, drop, holds } from './caret'
+import { caretToEnd, refuseInput, textOf } from './dom'
+import { claim, drop, heir, holds } from './caret'
 
 interface BuiltRow {
   element: HTMLDivElement
@@ -53,7 +53,7 @@ export class TitleRow {
   private readonly text: HTMLElement
   /** The live claim on the caret, or null when no edit is open. Holding the
    *  disposable *is* holding the caret: there is no second flag saying so. */
-  private release: (() => void) | null = null
+  private release: ReturnType<typeof claim> | null = null
   /** What the field said when the edit began: where Esc goes back to. */
   private originalText = ''
   /** What the document holds for this edit: the original text until a
@@ -105,8 +105,12 @@ export class TitleRow {
   }
 
   private bind(): void {
+    refuseInput(this.text, () => this.o.prefs().readonly === true)
     this.text.addEventListener('focus', () => this.beginEdit())
-    this.text.addEventListener('blur', () => this.commit())
+    this.text.addEventListener('blur', (e) => {
+      this.commit(e.relatedTarget)
+      this.updateEditable()
+    })
     this.text.addEventListener('keydown', (e) => this.onKeydown(e))
   }
 
@@ -139,7 +143,6 @@ export class TitleRow {
     // to leave the row inert for the rest of the session — the "can't edit the
     // title after saving" bug.
     if (this.editing()) this.commit()
-    if (this.o.prefs().readonly) return
     this.originalText = this.committedText = this.text.textContent ?? ''
     // Capture *what is being edited* now, not when the edit commits. The row
     // shows the document title at the root and the hoisted headline while
@@ -148,14 +151,28 @@ export class TitleRow {
     // instead — renaming the wrong thing and losing the title edit. The
     // target is whatever the field was showing when the user started typing.
     this.editTarget = this.o.op.hoistedNode()
-    // Last, and only once the edit is really starting (a readonly row returns
-    // above without claiming). Claiming as a *field* is what makes the outline
-    // decline to take the caret back — `place()` refuses for every caller at
-    // once — and what stops the outline acting on keystrokes meant for this
+    // Last, once the edit is really starting. Claiming as a *field* is what makes
+    // the outline decline to take the caret back — `place()` refuses for every
+    // caller at once — and what stops the outline acting on keystrokes meant for this
     // field. The claim carries this row's identity, so a modal opening and
     // closing over the top of it cannot release it: that mutual cancellation
     // between two suspenders is the bug docs/adr/0002 exists for.
-    this.release = claim({ kind: 'field', el: this.text })
+    const release = claim({ kind: 'field', el: this.text })
+    document.addEventListener('mousedown', this.onPressOutline, true)
+    this.release = (next) => {
+      document.removeEventListener('mousedown', this.onPressOutline, true)
+      release(next)
+    }
+  }
+
+  /**
+   * A press in an outline ends the edit before the outline or the browser acts on
+   * it. Left to the blur, the edit ends halfway through: the outline has already
+   * ignored the press, and gives the caret back to the old cursor headline while
+   * the browser is moving it to the new one. The next key then replaces the old.
+   */
+  private readonly onPressOutline = (e: MouseEvent): void => {
+    if ((e.target as Element).closest('.concord-root')) this.endEdit()
   }
 
   private onKeydown(e: KeyboardEvent): void {
@@ -172,8 +189,8 @@ export class TitleRow {
     }
   }
 
-  /** End the edit, keeping what was typed. */
-  private commit(): void {
+  /** End the edit, keeping what was typed. `next` is what is getting the caret. */
+  private commit(next?: EventTarget | null): void {
     const release = this.release
     if (!release) return
     // Cleared before anything else runs. Releasing the caret hands it back to
@@ -188,7 +205,7 @@ export class TitleRow {
     } finally {
       // Even if the host's opHeadChange throws: nothing else can release this.
       this.editTarget = null
-      release()
+      release(next)
     }
     // The view may have moved on while the edit held the row still.
     this.refresh()
@@ -197,9 +214,14 @@ export class TitleRow {
   private write(): void {
     const value = this.text.textContent ?? ''
     if (value === this.committedText) return // no-op edit: don't dirty the document
+    const first = this.committedText === this.originalText
     this.committedText = value
+    // Before setTitle() tells the host, whose opHeadChange may throw.
+    this.o.op.markChanged()
     const node = this.editTarget
     if (node) {
+      // One undo for the whole edit, however often it is saved along the way.
+      if (first) this.o.op.saveState()
       // No isConnected guard here, deliberately: a hoisted headline is
       // *supposed* to be detached. applyHoist() stashes the displaced part of
       // the tree in a detached list and restores it on de-hoist, so the
@@ -210,23 +232,27 @@ export class TitleRow {
     } else {
       this.o.setTitle(value)
     }
-    this.o.op.markChanged()
   }
 
   /**
    * End the edit and put back the text from before it began — not from the last
    * save. A save can come from an autosave the user never saw, so stopping there
    * would leave them with half a title. If one did write the edit into the
-   * document, this takes it out again, which is a change like any other.
+   * document, this takes it out again, which is a change like any other. While
+   * readonly it is not allowed, so the edit just ends.
    */
   private cancel(): void {
+    if (this.o.prefs().readonly) return this.endEdit()
     this.text.textContent = this.originalText
-    this.flush()
-    this.abortEdit()
+    try {
+      this.flush()
+    } finally {
+      this.abortEdit() // even if the host's opHeadChange throws, as in commit()
+    }
   }
 
   /** End the edit without touching the document, e.g. when it is about to be
-   *  replaced, or may no longer be changed. */
+   *  replaced. */
   abortEdit(): void {
     const release = this.release
     if (!release) return
@@ -237,15 +263,29 @@ export class TitleRow {
     this.refresh()
   }
 
-  /** End the edit, keeping what was typed, because the row is going away. */
+  /** End the edit, keeping what was typed. */
   endEdit(): void {
     drop(this.text) // -> blur -> commit()
     this.commit() // for an edit whose focus went away without a blur
   }
 
-  /** Follow the headline being edited to the element that has replaced it. */
-  retarget(rebuilt: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
-    if (this.editTarget) this.editTarget = rebuilt(this.editTarget) ?? this.editTarget
+  /**
+   * Follow the headline being edited to the element that has replaced it. If an
+   * undo changed its text, the edit starts over from there. If the undo took the
+   * headline away, there is nothing left to edit.
+   */
+  retarget(replacement: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
+    const before = this.editTarget
+    if (before) {
+      const after = replacement(before)
+      if (!after) return this.abortEdit()
+      this.editTarget = after
+      const text = this.o.editor.lineText(after)
+      if (text !== this.o.editor.lineText(before)) {
+        this.originalText = this.committedText = this.text.textContent = text
+        if (holds(this.text)) caretToEnd(this.text)
+      }
+    }
     this.refresh()
   }
 
@@ -253,13 +293,12 @@ export class TitleRow {
    * Mirror `root`'s readonly state onto the row: no typing, and the same
    * cursor styling the outline gets.
    *
-   * `contenteditable` is the load-bearing half. `beginEdit()` refusing to open
-   * a session (and `commit()` therefore never running) blocks the *write*, but
-   * it does nothing about the field itself: the browser still accepted every
-   * keystroke, showed the typed characters, and then discarded them the moment
-   * anything refreshed the row. A readonly document that lets you type a new
-   * title and then loses it looks broken, not protected — so the field stops
-   * taking input at all, which is what `prefs: { readonly: true }` promises.
+   * `contenteditable` is the load-bearing half. Refusing to open an edit would
+   * block the *write*, but do nothing about the field itself: the browser would
+   * accept every keystroke, show the typed characters, and then discard them the
+   * moment anything refreshed the row. A readonly document that lets you type a
+   * new title and then loses it looks broken, not protected — so the field cannot
+   * be entered at all, which is what `prefs: { readonly: true }` promises.
    *
    * Called from `Outliner.applyTitleRowPref()`, which runs on *every*
    * `prefs()` update including the one the constructor makes from
@@ -267,23 +306,23 @@ export class TitleRow {
    * though `build()` had to create the field editable (readonly is not known
    * at that point, and the common case is a writable row).
    *
-   * An edit already open when readonly arrives is *abandoned*, not committed.
-   * This inverts the rule `refresh()` follows, deliberately: everywhere else,
-   * settling an interrupted session as a commit is how text the user typed on
-   * purpose gets kept, and nothing is lost by keeping it. Here, keeping it
-   * would perform exactly the document change that turning readonly on exists
-   * to forbid — and the caller flipping the pref is the application (the file
-   * is locked, this is a preview), not the user finishing a thought. Aborting
-   * also matters for the caret: an open session holds a claim, and a claim left
-   * standing on a field that can no longer be typed into would suspend the
-   * outline's keystroke dispatch with no way left to end it.
+   * An edit already open when readonly arrives is written into the document: it
+   * was typed while the document could still be changed. The edit stays open, with
+   * the caret where it was, and refuses input until readonly goes off again. Only
+   * if the user came to the row from a field outside the outlines does it end, and
+   * the caret goes back there.
    */
   setReadonly(readonly: boolean): void {
-    // Before the attribute flips, while `abortEdit()` can still put the document's
-    // text back into a field the browser will let it write to.
-    if (readonly) this.abortEdit()
-    this.text.setAttribute('contenteditable', readonly ? 'false' : 'true')
+    if (readonly && heir().kind === 'field') this.endEdit()
+    else if (readonly) this.flush()
+    this.updateEditable()
     this.element.querySelector('ol')?.classList.toggle('readonly', readonly)
+  }
+
+  /** A readonly row cannot get the caret, but keeps one that it has. */
+  private updateEditable(): void {
+    const editable = !this.o.prefs().readonly || holds(this.text)
+    this.text.setAttribute('contenteditable', String(editable))
   }
 
   /**

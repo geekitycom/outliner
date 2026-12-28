@@ -275,7 +275,28 @@ in the other direction (see Finding below). `expandToLevel()` also nests
 correctly: it always operates on
 whatever's currently at the top of the view (the real root, or the hoisted
 node), the same as `expand()`/`collapse()` do. Toggling render mode keeps the
-hoist and the cursor where they are.
+hoist and the cursor where they are. If the user is typing in a headline, it keeps the
+caret or selection there too.
+
+Deleting the last headline in a hoisted view leaves an empty one in its place, as it
+does at the real root. The rest of the document is not affected.
+
+### Loading
+
+`loadOpml(opml)` replaces the outline and returns `true`. If `opml` is not well-formed
+XML, or is something else than an outline, such as a web page or a feed, it returns
+`false` and changes nothing: the outline, its undo step, its unsaved changes and an
+open title-row edit all stay. Check the result before you treat a file as open.
+Otherwise the next save writes the old outline over the new file.
+`insertXml()` follows the same rule.
+
+An outline is any file whose root is `<opml>`, whatever is missing in it. Without
+`<opml>`, a `<body>` is enough if it holds headlines or is empty.
+
+`await outliner.open(id, url)` posts `id` to your server (as `url` if it is an `http`
+address) and loads the answer. It resolves to `false`, and leaves the outline alone,
+if the request fails, the status is not 2xx, or the answer is not an outline. To empty
+the outline, call `wipe()`.
 
 ### Saving
 
@@ -286,6 +307,23 @@ server answers with a 2xx status and nothing was edited while the request was
 out. After any other status the document still counts as unsaved, and `save()`
 returns the server's JSON answer so you can read the error in it. A request that
 gets no answer rejects.
+
+### Mouse buttons
+
+Pressing any mouse button on a headline's text puts the caret there, and typing goes
+into that headline. The right button is different if you set `prefs.contextMenu`: it
+selects the headline and opens your menu, and typing then replaces the headline.
+
+### Undo
+
+There is one undo step, and it is its own redo: a second `undo()` puts the edit back.
+
+`undo()` restores the whole document, and with it the view the edit was made in: the
+hoist, the mode and the caret. If you edit a headline, hoist, and then undo, the
+outline de-hoists to show the edit undone. If you edit inside a hoist, de-hoist, and
+then undo, the outline hoists again. `undo()` marks the document changed only if it
+changes something that `toOpml()` saves. `loadOpml()` clears the undo step, so an
+undo cannot bring back headlines from the document that was open before.
 
 ### Head data
 
@@ -320,6 +358,34 @@ them into the authored map, so `getHeaders()` never reports them, including
 after a save → load round trip. `setHeaders()` silently ignores an attempt
 to set one of these names, for the same reason. Any other field, known or
 not, round-trips through `<head>` untouched.
+
+**Namespaces.** `toOpml()` writes back the `xmlns` declarations that a file had on
+`<opml>`, `<head>`, `<body>`, headlines and `<head>` fields. A headline with
+prefixed attributes keeps their namespaces when you move it, or paste it into
+another document. You can also set a prefixed name yourself, with
+`attributes.setOne('x:foo', ...)` or `setHeaders()`. It takes the declaration that
+the document has for that prefix. If the document has none, `toOpml()` declares the
+prefix with a placeholder, `urn:undeclared-prefix:x`, so that the file still opens.
+To set the real namespace, set an `xmlns:x` attribute on the same headline. In a
+name that XML does not allow, such as `my note`, each character that is not allowed
+is saved as `_`.
+
+**Content the outliner does not understand.** Other programs may put more in a file
+than the outliner uses. `toOpml()` writes it back: attributes on `<opml>`, `<head>`,
+`<body>` and `<head>` fields, elements inside a `<head>` field, a field that is there
+twice, elements and text beside or inside headlines, comments, and processing
+instructions. What is inside a headline goes with it when you move, copy or undo it.
+What is directly in `<body>` stays with the document, even after `wipe()`.
+
+It stays where it was, counted from the start of the headline or element that holds
+it. If you add or remove headlines before it, it can end up beside a different one. A
+file saved with `version="1.0"` or another version still becomes `version="2.0"`.
+Copied elements repeat the `xmlns` declarations they need. `insertXml()` takes only
+headlines, with what is inside them.
+
+`getHeaders()` shows none of this. For a field that is there twice, it has the text of
+the last one (for `title`, the first), and `setHeaders()` changes that one. A field
+keeps its attributes when you change its text, but not the elements that were in it.
 
 **Reacting to a head change.** `OutlinerCallbacks.opHeadChange(headers)`
 (alongside `opInsert`/`opExpand`/`opReorg`/…, see `setCallbacks()`) fires
@@ -369,13 +435,30 @@ the row goes on showing what is being typed, and commits it to the text it began
 on. The row then shows what the view has moved to. Turning the row off mid-edit
 commits the edit too.
 
+`undo()` mid-edit takes back what was typed, as it does with any other text, and
+leaves the edit open. An edit of the document title is not affected, because undo
+covers headlines only.
+
 With `prefs: { readonly: true }` the row **cannot be typed into at all** — not
 merely "typing is discarded on commit" — matching the outline below it, and
 whether readonly was set at construction or flipped later with
-`setReadonly()`. Turning readonly on while the row is mid-edit **abandons**
-that edit and restores the text the document holds: keeping it would perform the
-very document change readonly exists to forbid. (This is the one place the row
-does *not* settle an interrupted edit as a commit.)
+`setReadonly()`. Turning readonly on while the user types, in the row or in a
+headline, keeps what was typed until then and accepts nothing more. If that changed
+the document, `hasChanged()` says so, and you can still call `save()`.
+
+The caret and the selection stay where they are, in the row or in a headline, so
+when you turn readonly off again the user goes on typing at the same place. While
+readonly is on, the outliner refuses whatever would change the text there: keys,
+pastes, cuts, drops, dictation and input methods. Selected text can still be copied.
+Enter, Esc or a click in the outline ends an edit in the row, and keeps its text. If
+the user came to the row from a field outside the outline, turning readonly on ends
+the edit and puts the caret back in that field. `setTextMode()` does nothing while
+readonly is on.
+
+A key that makes your `opKeystroke` callback turn readonly on is refused as well. To
+save on each key press without losing it, turn readonly on and off again before the
+callback returns. Don't do it from an `input` listener: for a user who came from a
+field outside the outline, that ends an edit in the row at the first character.
 
 It is **deliberately outside the outline's cursor model** — arrow keys never
 land on it, and it's never part of `toOpml()` output (enabling or disabling

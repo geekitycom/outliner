@@ -1,24 +1,33 @@
 // DOM construction, OPML serialization, selection and drag mechanics.
 // Ported from Concord's ConcordEditor.
 import type { Outliner } from './outliner'
-import { escapeXml, escapeXmlAttribute } from './util'
+import type { OpmlAttributes } from './types'
+import { escapeXml } from './util'
+import { declarationsIn, namespacesUsedBy, startTag, type Namespaces } from './namespaces'
+import { extrasIn, withExtras } from './xml'
 import { iconHtml, setIcon } from './icons'
 import { parseInert, renderInline } from './markup'
 import { sharedClipboard } from './clipboard'
-import { place } from './caret'
+import { holds, place } from './caret'
 import {
   childNodes,
   childOl,
   closestNode,
   directChild,
   getNodeAttributes,
+  getNodeExtras,
+  getNodeNamespaces,
   iconOf,
   nodeParents,
   setNodeAttributes,
+  setNodeExtras,
+  setNodeNamespaces,
   textOf,
   wrapperOf,
   applyRange,
   getConcordRange,
+  rangeIn,
+  type TextSelection,
 } from './dom'
 
 /** Escape plain text into HTML, matching jQuery's $("<div/>").text(s).html(). */
@@ -56,7 +65,7 @@ export class Editor {
   }
 
   dragMode(): void {
-    this.o.state.draggingChange = this.cloneChildren()
+    this.o.state.draggingChange = this.o.op.snapshot()
     this.root.classList.add('dragging')
     this.o.state.dragging = true
   }
@@ -65,8 +74,6 @@ export class Editor {
     if (this.o.state.dragging) {
       this.o.op.markChanged()
       this.o.state.change = this.o.state.draggingChange
-      this.o.state.changeTextMode = false
-      this.o.state.changeRange = undefined
     }
     this.root
       .querySelectorAll('.draggable, .drop-sibling, .drop-child')
@@ -76,14 +83,6 @@ export class Editor {
     this.root.classList.remove('dragging')
     this.o.state.dragging = false
     this.o.state.mousedown = false
-  }
-
-  /** Deep-clone the root's children (undo/drag snapshot). Attributes ride along
-   *  in `data-opml`; events are delegated, so no handler copying is needed. */
-  cloneChildren(): HTMLElement[] {
-    return Array.from(this.root.children).map(
-      (c) => c.cloneNode(true) as HTMLElement,
-    )
   }
 
   edit(node: HTMLLIElement, empty?: boolean): void {
@@ -145,13 +144,17 @@ export class Editor {
         title = ''
       }
     }
-    let opml = '<?xml version="1.0"?>\n<opml version="2.0">\n<head>\n'
+    // Only the namespaces: the rest of the envelope is about the whole file.
+    const { envelope } = this.o.state
+    const root = startTag('opml', { version: '2.0', ...declarationsIn(envelope.opml) })
+    const body = startTag('body', declarationsIn(envelope.body), root.scope)
+    let opml = '<?xml version="1.0"?>\n' + root.xml + '>\n<head>\n'
     opml += '<title>' + escapeXml(title) + '</title>\n'
-    opml += '</head>\n<body>\n'
+    opml += '</head>\n' + body.xml + '>\n'
     if (target.classList.contains('concord-cursor')) {
-      opml += this.opmlLine(target as HTMLLIElement, 0, flsubsonly)
+      opml += this.opmlLine(target as HTMLLIElement, body.scope, 0, flsubsonly)
     } else {
-      for (const n of childNodes(target)) opml += this.opmlLine(n)
+      for (const n of childNodes(target)) opml += this.opmlLine(n, body.scope)
     }
     opml += '</body>\n</opml>\n'
     return opml
@@ -169,31 +172,27 @@ export class Editor {
     return this.unescape(html.match(/^([^]+)<br>\s*$/)?.[1] ?? html)
   }
 
-  opmlLine(node: HTMLLIElement, indent = 0, flsubsonly = false): string {
+  opmlLine(node: HTMLLIElement, scope: Namespaces, indent = 0, flsubsonly = false): string {
     const text = this.lineText(node)
     let opml = ''
     const tab = () => '\t'.repeat(indent)
 
-    let subheads: HTMLLIElement[]
+    const subheads = this.o.op.documentSubs(node)
+    const extras = flsubsonly ? [] : getNodeExtras(node)
     if (!flsubsonly) {
-      opml += tab() + '<outline text="' + escapeXmlAttribute(text) + '"'
-      const attributes = getNodeAttributes(node)
-      for (const name of Object.keys(attributes)) {
-        if (name && name !== 'text' && attributes[name] !== undefined) {
-          opml += ' ' + name + '="' + escapeXmlAttribute(attributes[name]) + '"'
-        }
-      }
-      subheads = this.o.op.documentSubs(node)
-      if (subheads.length === 0) {
+      const attributes = Object.assign({ text }, getNodeAttributes(node), { text })
+      const tag = startTag('outline', attributes, scope, getNodeNamespaces(node))
+      opml += tab() + tag.xml
+      scope = tag.scope
+      if (subheads.length === 0 && extras.length === 0) {
         return opml + '/>\n'
       }
       opml += '>\n'
-    } else {
-      subheads = this.o.op.documentSubs(node)
     }
 
     const childIndent = indent + 1
-    for (const sub of subheads) opml += this.opmlLine(sub, childIndent)
+    const lines = subheads.map((sub) => this.opmlLine(sub, scope, childIndent))
+    opml += withExtras(lines, extras, '\t'.repeat(childIndent))
 
     if (!flsubsonly) {
       opml += '\t'.repeat(childIndent) + '</outline>\n'
@@ -304,26 +303,12 @@ export class Editor {
       }
     }
     setNodeAttributes(node, attributes)
+    setNodeNamespaces(node, namespacesUsedBy(outline))
 
     const wrapper = document.createElement('div')
     wrapper.className = 'concord-wrapper type-icon'
 
-    const nodeIcon = attributes['icon'] || attributes['type']
-    let iconName = 'caret-right'
-    const prefs = this.o.prefs()
-    if (nodeIcon) {
-      if (
-        nodeIcon === node.getAttribute('opml-type') &&
-        prefs.typeIcons &&
-        prefs.typeIcons[nodeIcon]
-      ) {
-        iconName = prefs.typeIcons[nodeIcon]
-      } else if (nodeIcon === attributes['icon']) {
-        iconName = nodeIcon
-      }
-    }
-    wrapper.insertAdjacentHTML('afterbegin', iconHtml(iconName))
-
+    wrapper.insertAdjacentHTML('afterbegin', iconHtml(this.iconFor(attributes)))
     if (attributes['isComment'] === 'true') node.classList.add('concord-comment')
 
     const text = document.createElement('div')
@@ -342,6 +327,7 @@ export class Editor {
     const childOutlines = Array.from(outline.children).filter(
       (c) => c.tagName.toLowerCase() === 'outline',
     )
+    setNodeExtras(node, extrasIn(outline, childOutlines))
     for (const child of childOutlines) {
       children.appendChild(this.build(child, collapsed, level + 1, flInsertRawHtml))
     }
@@ -351,6 +337,21 @@ export class Editor {
     node.appendChild(wrapper)
     node.appendChild(children)
     return node
+  }
+
+  /** Show a headline's text and attributes again, for a change of render mode or
+   *  of `prefs.typeIcons`. */
+  redraw(node: HTMLLIElement): void {
+    const text = textOf(node)
+    if (text) text.innerHTML = this.escape(this.lineText(node))
+    const attributes = getNodeAttributes(node)
+    this.setNodeIcon(node, this.iconFor(attributes))
+    node.classList.toggle('concord-comment', attributes['isComment'] === 'true')
+  }
+
+  private iconFor({ icon, type }: OpmlAttributes): string {
+    const forType = type && this.o.prefs().typeIcons?.[type]
+    return (icon === type ? forType : null) || icon || forType || 'caret-right'
   }
 
   // --- context menu ---------------------------------------------------------
@@ -406,11 +407,12 @@ export class Editor {
     return getConcordRange()
   }
 
+  /** Remember the selection for the headline it is in. That is not always the
+   *  cursor: a click has moved the cursor by the time the old headline loses focus. */
   saveSelection(): Range | null {
     const range = this.getSelection()
-    if (range) {
-      this.o.state.nodeRanges.set(this.o.op.getCursor()!, range.cloneRange())
-    }
+    const node = range && nodeParents(range.startContainer)[0]
+    if (node) this.o.state.nodeRanges.set(node, range.cloneRange())
     return range
   }
 
@@ -428,6 +430,53 @@ export class Editor {
       }
     }
     return r
+  }
+
+  /** The selection in a headline, or the one it had when it lost the caret, as
+   *  places in its saved text. There it means the same in either render mode. */
+  savedSelection(node: Element): TextSelection | null {
+    const text = textOf(node)
+    const live = this.getSelection()
+    const range = live && text?.contains(live.startContainer) ? live : this.o.state.nodeRanges.get(node)
+    if (!text || !range || !text.contains(range.commonAncestorContainer)) return null
+
+    const offset = (container: Node, at: number): number => {
+      const before = document.createRange()
+      before.setStart(text, 0)
+      before.setEnd(container, at)
+      const holder = document.createElement('div')
+      holder.append(before.cloneContents())
+      // Tags that are open here are closed in the copy. They do not count yet.
+      let open = 0
+      let el = container instanceof Element ? container : container.parentElement
+      for (; el && el !== text; el = el.parentElement) open++
+      return this.unescape(holder.innerHTML.replace(new RegExp(`(?:</[^>]*>){${open}}$`), '')).length
+    }
+    return {
+      start: offset(range.startContainer, range.startOffset),
+      end: offset(range.endContainer, range.endOffset),
+    }
+  }
+
+  /** Select in a headline what `savedSelection` returned, now if it has the caret,
+   *  or else when it gets it back. */
+  selectSaved(node: Element, { start, end }: TextSelection): void {
+    const text = textOf(node)!
+    const range = rangeIn(text, { start: this.shownOffset(node, start), end: this.shownOffset(node, end) })
+    if (holds(text)) applyRange(range)
+    else this.o.state.nodeRanges.set(node, range)
+  }
+
+  /** How many characters are on screen before a place in a headline's saved text. */
+  private shownOffset(node: Element, at: number): number {
+    if (!this.o.op.getRenderMode()) return at
+    const saved = this.lineText(node)
+    // A mark inside a tag or an entity would break it, so it goes after.
+    for (const { 0: whole, index } of saved.matchAll(/<[^<>]*>|&#?\w+;/g)) {
+      if (index < at && at < index + whole.length) at = index + whole.length
+    }
+    const mark = '\uFFFF' // not a character, so not in the text
+    return htmlToText(this.escape(saved.slice(0, at) + mark + saved.slice(at))).indexOf(mark)
   }
 
   recalculateLevels(context?: HTMLLIElement[]): void {

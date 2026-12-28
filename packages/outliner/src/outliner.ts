@@ -18,9 +18,22 @@ import { bindEvents } from './events'
 import { injectIconStyles } from './icons'
 import { installGlobals } from './globals'
 import { TitleRow } from './titleRow'
+import { EMPTY_ENVELOPE, parseOpml, type Envelope } from './xml'
+import { textOf, type TextSelection } from './dom'
 import { register } from './runtime'
-import { place, registerOutline, suspended } from './caret'
+import { holds, place, registerOutline, suspended } from './caret'
 import type { OutlineOwner } from './caret'
+
+/** The document at one moment, and how it was being looked at. */
+export interface Snapshot {
+  /** The whole document's headlines, whatever was hoisted. */
+  tree: DocumentFragment
+  /** The hoisted headlines, outermost first, by their place in the document. */
+  hoists: number[]
+  textMode: boolean
+  /** The selection in the cursor headline, in characters from its start. */
+  selection: TextSelection | null
+}
 
 export interface InstanceState {
   prefs: OutlinerPrefs
@@ -31,15 +44,17 @@ export interface InstanceState {
   // its absence. Computed fields (`COMPUTED_HEAD_FIELDS`) are deliberately
   // never written here -- see `Op.outlineToXml`/`xmlToOutline`.
   headers: OpmlHeaders
+  /** What the loaded file had besides `headers` and the headlines. */
+  envelope: Envelope
   renderMode?: boolean
   changed: boolean
   /** Goes up on every change, so a save can tell whether there were any since. */
   revision: number
-  change: HTMLElement[] | null
-  changeTextMode: boolean
-  changeRange?: Range
-  draggingChange: HTMLElement[] | null
-  currentChange: HTMLElement[] | null
+  /** What undo goes back to. */
+  change: Snapshot | null
+  /** What undo will go back to if the browser goes ahead and changes some text. */
+  beforeTyping: Snapshot | null
+  draggingChange: Snapshot | null
   clipboard: HTMLLIElement[] | null
   dragging: boolean
   mousedown: boolean
@@ -109,14 +124,13 @@ export class Outliner {
       prefs: {},
       callbacks: {},
       headers: { title: '' },
+      envelope: EMPTY_ENVELOPE,
       renderMode: undefined,
       changed: false,
       revision: 0,
       change: null,
-      changeTextMode: false,
-      changeRange: undefined,
+      beforeTyping: null,
       draggingChange: null,
-      currentChange: null,
       clipboard: null,
       dragging: false,
       mousedown: false,
@@ -175,6 +189,10 @@ export class Outliner {
       owns: (target) => this.root.contains(target) || this.pasteBin.contains(target),
       focus: () => {
         if (this.op.inTextMode()) {
+          // Already there, by a click: keep the caret where the click put it.
+          const cursor = this.op.getCursor()
+          const text = cursor && textOf(cursor)
+          if (text && holds(text)) return this.drainResume()
           this.op.focusCursor()
           this.editor.restoreSelection()
         } else {
@@ -255,9 +273,15 @@ export class Outliner {
     this.titleRowCtl.refresh()
   }
 
-  /** Keep an open title-row edit on its headline when a redraw replaces it. */
-  retargetTitleRow(rebuilt: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
-    this.titleRowCtl.retarget(rebuilt)
+  /** Keep an open title-row edit on its headline when a redraw or an undo has put
+   *  other elements in place of the headlines. */
+  retargetTitleRow(replacement: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
+    this.titleRowCtl.retarget(replacement)
+  }
+
+  /** Write a title-row edit still in progress into the document. */
+  flushTitleRow(): void {
+    this.titleRowCtl.flush()
   }
 
   /** Subscribe to authored head-data changes (see `fireHeadChange`). Internal
@@ -326,6 +350,8 @@ export class Outliner {
   prefs(newPrefs?: OutlinerPrefs): OutlinerPrefs {
     const prefs = this.state.prefs
     if (newPrefs) {
+      // A paste still on its way in, unless the browser has not made it yet.
+      if (newPrefs.readonly && this.pasteBin.hasChildNodes()) this.editor.sanitize()
       Object.assign(prefs, newPrefs)
       if (prefs.readonly) this.root.classList.add('readonly')
       else this.root.classList.remove('readonly')
@@ -407,14 +433,18 @@ export class Outliner {
   // --- content I/O ----------------------------------------------------------
 
   /**
-   * Load an OPML document, replacing the outline.
+   * Load an OPML document, replacing the outline. If `opml` is not well-formed XML, or
+   * is something else than an outline, return false and leave the outline as it is,
+   * along with its undo step, its unsaved changes and any edit in progress.
    *
    * Headline text is treated as untrusted (see markup.ts) unless `rawHtml` is
    * true. **Pass `rawHtml` only for a document your app wrote itself**: every
    * headline is then assigned to `innerHTML` as is, so any script in it runs
    * with your page's privileges.
    */
-  loadOpml(opml: string | Document, setFocus = true, rawHtml = false): void {
+  loadOpml(opml: string | Document, setFocus = true, rawHtml = false): boolean {
+    const doc = parseOpml(opml)
+    if (!doc) return false
     // Discard -- never commit -- a title-row edit still in progress. The edit
     // belongs to the document being replaced, so committing it writes one
     // document's text into another's head.
@@ -431,7 +461,12 @@ export class Outliner {
     // (render-mode toggle) also goes through xmlToOutline, and there the
     // document is the *same* one, so there's nothing stale to discard.
     this.titleRowCtl.abortEdit()
-    this.op.xmlToOutline(opml, setFocus, rawHtml)
+    // A headline being dragged is of the last document too. Nothing has moved yet.
+    this.state.dragging = false
+    this.editor.dragModeExit()
+    // Undoing past a load would put the last document's headlines in this one.
+    this.state.change = null
+    return this.op.xmlToOutline(doc, setFocus, rawHtml)
   }
 
   // Both of these are *serializers* — they produce the document a caller is
@@ -478,6 +513,8 @@ export class Outliner {
     return subsOnly ? this.op.cursorToXmlSubsOnly() : this.op.cursorToXml()
   }
 
+  /** Insert the headlines of an OPML document. Returns false, and changes nothing,
+   *  if `loadOpml()` would refuse it. */
   insertXml(opml: string | Document, dir?: Direction): boolean {
     return this.op.insertXml(opml, dir)
   }
@@ -729,19 +766,25 @@ export class Outliner {
 
   // --- remote open / save (fetch-based; endpoints must be provided) ---------
 
-  async open(id: string, openUrl: string): Promise<void> {
+  /**
+   * Fetch an outline from `openUrl` and load it. Returns false, and leaves the
+   * outline as it is, if the request fails, the status is not 2xx, or the answer
+   * is not an outline.
+   */
+  async open(id: string, openUrl: string): Promise<boolean> {
     const params = new URLSearchParams()
     if (/^http.+$/.test(id)) params.set('url', id)
     else params.set('id', id)
     try {
       const res = await fetch(openUrl, { method: 'POST', body: params })
-      const text = await res.text()
       // Through loadOpml(), not op.xmlToOutline() directly, so a remote open
       // discards a pending title-row edit the same way a local one does.
-      this.loadOpml(text)
+      if (res.ok && this.loadOpml(await res.text())) return true
     } catch {
-      if (this.root.querySelectorAll('.concord-node').length === 0) this.op.wipe()
+      // No answer. The outline is still what it was.
     }
+    if (this.root.querySelectorAll('.concord-node').length === 0) this.op.wipe()
+    return false
   }
 
   /**
@@ -759,6 +802,7 @@ export class Outliner {
     const { revision } = this.state
     const body = new URLSearchParams({ opml: this.toOpml(), id })
     const res = await fetch(saveUrl, { method: 'POST', body })
+    this.titleRowCtl.flush() // typed since, and not in what was posted
     if (res.ok && revision === this.state.revision) this.op.clearChanged()
     return res.json().catch(() => undefined)
   }

@@ -82,4 +82,34 @@ test.describe('saving while the caret is in a hoisted headline', () => {
       await page.evaluate(() => (window as unknown as PageOutliner).outliner.hasChanged()),
     ).toBe(true)
   })
+
+  const EDITS: Array<[string, (page: Page) => Promise<void>, string]> = [
+    ['text from an input method', (page) => page.keyboard.insertText('Y'), 'Y1'],
+    ['a cut', (page) => page.keyboard.press('ControlOrMeta+x'), '1'],
+  ]
+  for (const [name, edit, after] of EDITS) {
+    test(`${name} during the request is still unsaved afterwards`, async ({ page }) => {
+      let answer = () => {}
+      const answered = new Promise<void>((resolve) => (answer = resolve))
+      await page.route('**/save', async (route) => {
+        await answered
+        await route.fulfill({ json: {} })
+      })
+      const headline = await selectInHoistedHeadline(page)
+      await page.keyboard.type('X')
+      await page.keyboard.press('Shift+ArrowLeft')
+      const request = page.waitForRequest('**/save')
+      const done = page.evaluate(() =>
+        (window as unknown as PageOutliner).outliner.save('1', '/save'),
+      )
+      await request
+      await edit(page)
+      answer()
+      await done
+      await expect(headline).toHaveText(after)
+      expect(
+        await page.evaluate(() => (window as unknown as PageOutliner).outliner.hasChanged()),
+      ).toBe(true)
+    })
+  }
 })

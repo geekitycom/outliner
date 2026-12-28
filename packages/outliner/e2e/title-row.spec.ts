@@ -9,6 +9,8 @@ type PageOutliner = {
     hoist(): boolean
     deHoist(): boolean
     setReadonly(on: boolean): void
+    setTextMode(on: boolean): void
+    redraw(): void
     setRenderMode(on: boolean): boolean
     prefs(p: { titleRow: boolean }): unknown
     save(id: string, url: string): Promise<unknown>
@@ -137,8 +139,53 @@ test.describe('title row', () => {
     }
   }
 
-  // These take the field away, so the edit has to end. Nothing already typed may
-  // be lost except where the host asked for that.
+  // The click that ends an edit is also the click that says where to type next.
+  for (const change of ['nothing', 'hoist', 'deHoist', 'redraw'] as const) {
+    for (const textMode of [false, true]) {
+      test(`clicking a headline while typing goes there, after ${change}, from ${textMode ? 'text' : 'navigation'} mode`, async ({
+        page,
+      }) => {
+        await page.goto('/e2e/fixtures/title-row.html')
+        const outliner = await page.evaluateHandle(
+          () => (window as unknown as PageOutliner).outliner,
+        )
+        await outliner.evaluate(
+          (o, [on, change]) => {
+            o.loadOpml(
+              '<opml version="2.0"><head><title>Doc</title></head><body>' +
+                '<outline text="p"><outline text="one"/><outline text="two"/></outline>' +
+                '<outline text="q"/><outline text="r"/></body></opml>',
+            )
+            if (change === 'deHoist') o.hoist()
+            o.setTextMode(on)
+          },
+          [textMode, change] as const,
+        )
+        await page.locator('.concord-title-row .concord-text').click()
+        await page.keyboard.press('ControlOrMeta+a')
+        await page.keyboard.type('Budget')
+        if (change !== 'nothing') await outliner.evaluate((o, method) => void o[method](), change)
+
+        const target = page
+          .locator('.concord-root .concord-text')
+          .filter({ hasText: change === 'hoist' ? /^two$/ : /^q$/ })
+        const box = (await target.boundingBox())!
+        await target.click({ position: { x: box.width - 2, y: box.height / 2 } })
+        await page.keyboard.type('Z')
+
+        const lines = ['p', 'one', 'two', 'q', 'r']
+        lines[change === 'hoist' ? 2 : 3] += 'Z'
+        if (change === 'deHoist') lines[0] = 'Budget'
+        expect(await saved(page)).toEqual({
+          title: change === 'deHoist' ? 'Doc' : 'Budget',
+          lines,
+        })
+      })
+    }
+  }
+
+  // These take the field away, so the edit has to end. Nothing already
+  // typed may be lost.
   test('hiding the row while typing keeps the text', async ({ page }) => {
     await page.goto('/e2e/fixtures/title-row.html')
     await page.locator('.concord-title-row .concord-text').click()
@@ -150,15 +197,39 @@ test.describe('title row', () => {
     expect(await saved(page)).toEqual({ title: 'Budget', lines: ['a', 'a1'] })
   })
 
-  test('readonly while typing refuses the text and everything typed after', async ({ page }) => {
+  test('a click on a field outside while typing goes there', async ({ page }) => {
+    await page.goto('/e2e/fixtures/title-row.html')
+    await page.evaluate(() => document.body.append(document.createElement('input')))
+    await page.locator('.concord-title-row .concord-text').click()
+    await page.keyboard.press('End')
+    await page.keyboard.type('X')
+    await page.locator('input').click()
+    await page.keyboard.type('find')
+    await expect(page.locator('input')).toHaveValue('find')
+    expect(await saved(page)).toEqual({ title: 'My DocumentX', lines: ['a', 'a1'] })
+  })
+
+  test('readonly while typing keeps the text and refuses everything typed after', async ({ page }) => {
     await page.goto('/e2e/fixtures/title-row.html')
     const title = page.locator('.concord-title-row .concord-text')
     await title.click()
+    await page.keyboard.press('ControlOrMeta+a')
     await page.keyboard.type('Budget')
     await page.evaluate(() => (window as unknown as PageOutliner).outliner.setReadonly(true))
     await page.keyboard.type(' 2027')
-    await expect(title).toHaveText('My Document')
-    expect(await saved(page)).toEqual({ title: 'My Document', lines: ['a', 'a1'] })
+    await expect(title).toHaveText('Budget')
+    expect(await saved(page)).toEqual({ title: 'Budget', lines: ['a', 'a1'] })
+  })
+
+  test('readonly while typing in a headline does the same', async ({ page }) => {
+    await page.goto('/e2e/fixtures/title-row.html')
+    const headline = page.locator('.concord-root .concord-text').first()
+    await headline.click()
+    await page.keyboard.type('b')
+    await page.evaluate(() => (window as unknown as PageOutliner).outliner.setReadonly(true))
+    await page.keyboard.type('c')
+    await expect(headline).toHaveText('ab')
+    expect(await saved(page)).toEqual({ title: 'My Document', lines: ['ab', 'a1'] })
   })
 
   // A native Save/Open panel takes focus away from the field without a blur

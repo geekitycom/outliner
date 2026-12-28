@@ -1,5 +1,6 @@
 // Vanilla DOM helpers that replace the jQuery idioms Concord relied on.
 import type { OpmlAttributes } from './types'
+import type { Extra } from './xml'
 
 /** Build a single element from an HTML string. */
 export function htmlToElement<T extends Element = HTMLElement>(html: string): T {
@@ -14,7 +15,7 @@ export function closestNode(el: Element | null): HTMLLIElement | null {
 }
 
 /** The `.concord-node` ancestors of `el`, nearest first (excludes self). */
-export function nodeParents(el: Element): HTMLLIElement[] {
+export function nodeParents(el: Node): HTMLLIElement[] {
   const out: HTMLLIElement[] = []
   let p = el.parentElement
   while (p) {
@@ -37,6 +38,11 @@ export function childNodes(el: Element): HTMLLIElement[] {
   return Array.from(ol.children).filter((c) =>
     c.classList.contains('concord-node'),
   ) as HTMLLIElement[]
+}
+
+/** Every headline under `root`, in document order. */
+export function allNodes(root: ParentNode): HTMLLIElement[] {
+  return Array.from(root.querySelectorAll<HTMLLIElement>('.concord-node'))
 }
 
 /** First direct child element matching a tag/class selector. */
@@ -116,6 +122,30 @@ export function setNodeAttributes(li: Element, attrs: OpmlAttributes): void {
   }
 }
 
+/** What the prefixes in a headline's attributes meant in the file they came from
+ *  (see namespaces.ts). Kept on the element for the same reason: a clone pasted
+ *  into another document has to bring it along. */
+export function getNodeNamespaces(li: Element): Record<string, string> {
+  return JSON.parse(li.getAttribute('data-opml-ns') ?? '{}') as Record<string, string>
+}
+
+export function setNodeNamespaces(li: Element, namespaces: Record<string, string>): void {
+  if (Object.keys(namespaces).length > 0) {
+    li.setAttribute('data-opml-ns', JSON.stringify(namespaces))
+  }
+}
+
+/** What a headline had inside it besides other headlines (see xml.ts). On the
+ *  element as well, so that it goes wherever the headline or a copy of it goes. */
+export function getNodeExtras(li: Element): Extra[] {
+  return JSON.parse(li.getAttribute('data-opml-extras') ?? '[]') as Extra[]
+}
+
+export function setNodeExtras(li: Element, extras: Extra[]): void {
+  if (extras.length > 0) li.setAttribute('data-opml-extras', JSON.stringify(extras))
+  else li.removeAttribute('data-opml-extras')
+}
+
 // --- selection helpers ------------------------------------------------------
 
 /** Current selection Range if it lives inside a `.concord-node`, else null. */
@@ -141,6 +171,44 @@ export function applyRange(range: Range): void {
   if (!sel) return
   sel.removeAllRanges()
   sel.addRange(range)
+}
+
+/** A selection in a headline's text, in characters from its start. */
+export interface TextSelection {
+  start: number
+  end: number
+}
+
+/** The selection inside `field`, or null. */
+export function selectionIn(field: Element): TextSelection | null {
+  const sel = window.getSelection()
+  if (!sel?.rangeCount) return null
+  const range = sel.getRangeAt(0)
+  if (!field.contains(range.commonAncestorContainer)) return null
+  const before = document.createRange()
+  before.setStart(field, 0)
+  before.setEnd(range.startContainer, range.startOffset)
+  const start = before.toString().length
+  return { start, end: start + range.toString().length }
+}
+
+/** The range between two character offsets in `field`. */
+export function rangeIn(field: Element, { start, end }: TextSelection): Range {
+  const range = document.createRange()
+  range.selectNodeContents(field)
+  range.collapse(true)
+  const texts = document.createTreeWalker(field, NodeFilter.SHOW_TEXT)
+  let passed = 0
+  while (texts.nextNode()) {
+    const text = texts.currentNode as Text
+    if (start >= passed && start <= passed + text.length) range.setStart(text, start - passed)
+    if (end >= passed && end <= passed + text.length) {
+      range.setEnd(text, end - passed)
+      break
+    }
+    passed += text.length
+  }
+  return range
 }
 
 /**
@@ -175,4 +243,37 @@ export function caretToEnd(el: Element): void {
   range.selectNodeContents(el)
   range.collapse(false)
   applyRange(range)
+}
+
+/**
+ * Keep the browser from changing any text in `el` while `refused()` says so. The
+ * caret and the selection stay as they are, so the user can go on once it is over.
+ */
+export function refuseInput(el: Element, refused: () => boolean): void {
+  let undo: (() => void) | null = null
+  let composing = false // since before it was refused
+  el.addEventListener('compositionstart', () => (composing = !refused()))
+  el.addEventListener('compositionend', () => (composing = false))
+  el.addEventListener('beforeinput', (e) => {
+    undo = null
+    if (!refused()) return
+    e.preventDefault()
+    // An input method changes the text all the same, so take that out afterwards.
+    const text = (e.target as Element).closest('.concord-text')
+    const selection = text && selectionIn(text)
+    if (e.cancelable || !text || !selection) return
+    // The browser has selected what was composed so far. That stays, so go after it.
+    if (composing) selection.start = selection.end
+    const { innerHTML } = text
+    undo = () => {
+      text.innerHTML = innerHTML
+      applyRange(rangeIn(text, selection))
+    }
+  })
+  el.addEventListener('input', (e) => {
+    if (!undo) return
+    e.stopImmediatePropagation()
+    undo()
+    undo = null
+  })
 }
