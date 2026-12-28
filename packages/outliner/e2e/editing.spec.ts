@@ -206,6 +206,28 @@ test.describe('editing (global build)', () => {
     expect((await structure(page)).top).toEqual(['a', 'a'])
   })
 
+  test('a click on another headline moves the typing there', async ({ page }) => {
+    await page.goto('/e2e/fixtures/demo.html')
+    await page.evaluate(() =>
+      (window as unknown as { outliner: { insertText(t: string): void } }).outliner.insertText(
+        'bbbb\ncccc',
+      ),
+    )
+    const text = (i: number) => page.locator('.concord-root .concord-text').nth(i)
+    /** Click at the very start or end of a headline's text. */
+    const click = async (i: number, where: 'start' | 'end') => {
+      const box = (await text(i).boundingBox())!
+      await text(i).click({ position: { x: where === 'start' ? 1 : box.width - 2, y: box.height / 2 } })
+    }
+    await click(1, 'end')
+    await page.keyboard.type('1')
+    await click(2, 'end')
+    await page.keyboard.type('2')
+    await click(1, 'start') // not where the caret was left
+    await page.keyboard.type('3')
+    expect((await structure(page)).top).toEqual(['a', '3bbbb1', 'cccc2'])
+  })
+
   test('readonly blocks editing but keeps the text', async ({ page }) => {
     await page.goto('/e2e/fixtures/demo.html')
     await page.evaluate(() =>
