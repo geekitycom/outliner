@@ -9,6 +9,8 @@ type PageOutliner = {
     hoist(): boolean
     deHoist(): boolean
     setReadonly(on: boolean): void
+    setTextMode(on: boolean): void
+    redraw(): void
     setRenderMode(on: boolean): boolean
     prefs(p: { titleRow: boolean }): unknown
     save(id: string, url: string): Promise<unknown>
@@ -134,6 +136,51 @@ test.describe('title row', () => {
           })
         }
       }
+    }
+  }
+
+  // The click that ends an edit is also the click that says where to type next.
+  for (const change of ['nothing', 'hoist', 'deHoist', 'redraw'] as const) {
+    for (const textMode of [false, true]) {
+      test(`clicking a headline while typing goes there, after ${change}, from ${textMode ? 'text' : 'navigation'} mode`, async ({
+        page,
+      }) => {
+        await page.goto('/e2e/fixtures/title-row.html')
+        const outliner = await page.evaluateHandle(
+          () => (window as unknown as PageOutliner).outliner,
+        )
+        await outliner.evaluate(
+          (o, [on, change]) => {
+            o.loadOpml(
+              '<opml version="2.0"><head><title>Doc</title></head><body>' +
+                '<outline text="p"><outline text="one"/><outline text="two"/></outline>' +
+                '<outline text="q"/><outline text="r"/></body></opml>',
+            )
+            if (change === 'deHoist') o.hoist()
+            o.setTextMode(on)
+          },
+          [textMode, change] as const,
+        )
+        await page.locator('.concord-title-row .concord-text').click()
+        await page.keyboard.press('ControlOrMeta+a')
+        await page.keyboard.type('Budget')
+        if (change !== 'nothing') await outliner.evaluate((o, method) => void o[method](), change)
+
+        const target = page
+          .locator('.concord-root .concord-text')
+          .filter({ hasText: change === 'hoist' ? /^two$/ : /^q$/ })
+        const box = (await target.boundingBox())!
+        await target.click({ position: { x: box.width - 2, y: box.height / 2 } })
+        await page.keyboard.type('Z')
+
+        const lines = ['p', 'one', 'two', 'q', 'r']
+        lines[change === 'hoist' ? 2 : 3] += 'Z'
+        if (change === 'deHoist') lines[0] = 'Budget'
+        expect(await saved(page)).toEqual({
+          title: change === 'deHoist' ? 'Doc' : 'Budget',
+          lines,
+        })
+      })
     }
   }
 
