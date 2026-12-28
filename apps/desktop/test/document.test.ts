@@ -7,7 +7,9 @@ import {
   confirmClose,
   confirmQuit,
   initDocument,
+  isDirty,
   openDocument,
+  openPathAtBoot,
   saveDocument,
   saveDocumentAs,
 } from '../src/document'
@@ -37,6 +39,16 @@ const answer = async (value: string) => {
 
 /** Whether Rust would prompt for this window on Cmd-Q or Close Window. */
 const rustDirty = () => called('set_dirty').pop()?.dirty ?? false
+
+const titleField = () =>
+  outliner.container.querySelector<HTMLElement>('.concord-title-row .concord-text')!
+const typeTitle = (text: string) => {
+  titleField().focus()
+  titleField().textContent = text
+  titleField().dispatchEvent(new InputEvent('input', { bubbles: true }))
+}
+const press = (key: string) =>
+  titleField().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
 
 function native(cmd: string, args: Record<string, unknown>): unknown {
   calls.push({ cmd, args })
@@ -201,16 +213,6 @@ describe('telling Rust about unsaved changes', () => {
     <outline text="q"><outline text="hidden"/></outline>
   </body></opml>`
 
-  const titleField = () =>
-    outliner.container.querySelector<HTMLElement>('.concord-title-row .concord-text')!
-  const typeTitle = (text: string) => {
-    titleField().focus()
-    titleField().textContent = text
-    titleField().dispatchEvent(new InputEvent('input', { bubbles: true }))
-  }
-  const press = (key: string) =>
-    titleField().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
-
   beforeEach(async () => {
     files['/docs/a.opml'] = NESTED
     pick = '/docs/a.opml'
@@ -334,7 +336,7 @@ describe('telling Rust about unsaved changes', () => {
     expect(await closing).toBe(false)
   })
 
-  it('no longer after Save, and undo keeps the state it found', async () => {
+  it('no longer after Save, until undo changes the outline again', async () => {
     createMenuActions(outliner)['reorg-delete-line']()
     await settle()
     outliner.undo()
@@ -343,9 +345,9 @@ describe('telling Rust about unsaved changes', () => {
 
     await saveDocument()
     expect(rustDirty()).toBe(false)
-    outliner.undo()
+    outliner.undo() // undoes the undo, so the line is gone again
     await settle()
-    expect(rustDirty()).toBe(false)
+    expect(rustDirty()).toBe(true)
   })
 
   it("no longer after Don't Save during Quit, even mid-title", async () => {
@@ -355,6 +357,156 @@ describe('telling Rust about unsaved changes', () => {
 
     expect(await quitting).toBe(true)
     expect(rustDirty()).toBe(false)
+  })
+})
+
+describe('a title edit that goes on after a save', () => {
+  const savedTitle = () => /<title>(.*)<\/title>/.exec(files['/docs/a.opml'])![1]
+  /** The dot, Rust's flag, and whether closing would ask. They must agree. */
+  const unsaved = () => {
+    const dot = String(called('plugin:window|set_title').pop()?.value).startsWith('•')
+    expect({ dot, asks: isDirty() }).toEqual({ dot: rustDirty(), asks: rustDirty() })
+    return rustDirty()
+  }
+
+  beforeEach(async () => {
+    files['/docs/a.opml'] = opml('one')
+    pick = '/docs/a.opml'
+    await openDocument()
+    typeTitle('A')
+    await saveDocument()
+    expect(savedTitle()).toBe('A')
+    expect(unsaved()).toBe(false)
+    typeTitle('AB')
+    await settle()
+    expect(unsaved()).toBe(true)
+  })
+
+  it('is written by the next save', async () => {
+    await saveDocument()
+    await settle()
+
+    expect(savedTitle()).toBe('AB')
+    expect(unsaved()).toBe(false)
+  })
+
+  it.each<[string, () => void]>([
+    ['Return', () => press('Enter')],
+    ['clicking away', () => titleField().blur()],
+  ])('is asked about after %s', async (_name, leave) => {
+    leave()
+    await settle()
+    expect(unsaved()).toBe(true)
+
+    const quitting = confirmQuit()
+    await answer('save')
+    expect(await quitting).toBe(true)
+    expect(savedTitle()).toBe('AB')
+    expect(unsaved()).toBe(false)
+  })
+
+  it('is written when Quit asks and the answer is Save', async () => {
+    const quitting = confirmQuit()
+    await answer('save')
+
+    expect(await quitting).toBe(true)
+    expect(savedTitle()).toBe('AB')
+    expect(unsaved()).toBe(false)
+  })
+
+  it('goes back to the title from before the save on Esc, which is unsaved', async () => {
+    press('Escape')
+    await settle()
+
+    expect(titleField().textContent).toBe('T')
+    expect(unsaved()).toBe(true)
+  })
+
+  it('is asked about again when it is kept after Don\'t Save', async () => {
+    const quitting = confirmQuit()
+    await answer('discard')
+    expect(await quitting).toBe(true)
+    expect(unsaved()).toBe(false)
+
+    press('Enter') // another window cancelled the quit
+    await settle()
+    expect(unsaved()).toBe(true)
+  })
+})
+
+describe('typing while Open is still reading the file', () => {
+  let finishRead: (error?: string) => void
+
+  beforeEach(() => {
+    files['/docs/a.opml'] = opml('from disk')
+    pick = '/docs/a.opml'
+    mockIPC((cmd, args) => {
+      if (cmd !== 'read_file') return native(cmd, args as Record<string, unknown>)
+      return new Promise((resolve, reject) => {
+        finishRead = (error) => (error ? reject(error) : resolve(native(cmd, args as Record<string, unknown>)))
+      })
+    })
+  })
+
+  const opens: [string, () => Promise<void>][] = [
+    ['Open', openDocument],
+    ['a new tab', () => openPathAtBoot('/docs/a.opml')],
+  ]
+
+  it.each(opens)('keeps the text and moves the file to another tab, from %s', async (_name, open) => {
+    const opening = open()
+    await settle()
+    outliner.setLineText('typed')
+    outliner.markChanged()
+    finishRead()
+    await opening
+    await settle()
+
+    expect(outliner.getLineText()).toBe('typed')
+    expect(called('open_path_in_new_tab')).toEqual([{ path: '/docs/a.opml' }])
+    expect(rustDirty()).toBe(true)
+  })
+
+  it('keeps a title that is still being typed', async () => {
+    const opening = openDocument()
+    await settle()
+    typeTitle('My title')
+    finishRead()
+    await opening
+
+    expect(titleField().textContent).toBe('My title')
+    expect(called('open_path_in_new_tab')).toHaveLength(1)
+  })
+
+  it('keeps a document that was saved meanwhile', async () => {
+    const opening = openDocument()
+    await settle()
+    outliner.setLineText('typed')
+    pick = '/docs/mine.opml'
+    await saveDocumentAs()
+    finishRead()
+    await opening
+
+    expect(outliner.getLineText()).toBe('typed')
+    expect(called('open_path_in_new_tab')).toEqual([{ path: '/docs/a.opml' }])
+  })
+
+  it.each<[string, () => void]>([
+    ['cannot be read', () => finishRead('no such file')],
+    ['is not OPML', () => { files['/docs/a.opml'] = '<opml'; finishRead() }],
+  ])('keeps the text when the file %s, and says so', async (_name, finish) => {
+    const opening = openDocument()
+    await settle()
+    outliner.setLineText('typed')
+    outliner.markChanged()
+    finish()
+    await opening
+    await settle()
+
+    expect(outliner.getLineText()).toBe('typed')
+    expect(called('plugin:dialog|message')).toHaveLength(1)
+    expect(called('open_path_in_new_tab')).toEqual([])
+    expect(rustDirty()).toBe(true)
   })
 })
 
