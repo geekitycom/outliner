@@ -14,7 +14,7 @@ import { EMPTY_OPML } from '@andrewshell/outliner'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { message } from '@tauri-apps/plugin-dialog'
-import { confirmDiscard } from './modal'
+import { confirmDiscard, confirmRun } from './modal'
 
 // Assigned once by initDocument(); every other export assumes it has run
 // first, same precondition as calling any other method on a torn-down
@@ -116,7 +116,16 @@ export function initDocument(instance: Outliner): void {
     // command it names, so the resync is deferred a tick with
     // queueMicrotask — by the time it runs, the op (and its own
     // markChanged() call, if any) has already happened.
-    opKeystroke: () => queueMicrotask(syncTitle),
+    opKeystroke: (event) => {
+      queueMicrotask(syncTitle)
+      // The keyboard route to Run selection, for a Cmd-/ the menu did not
+      // take. `captured` stops the library from running the line itself.
+      if (event.keystroke === 'run-selection') {
+        event.captured = true
+        event.domEvent.preventDefault()
+        void runSelection()
+      }
+    },
 
     // Mouse-driven expand/collapse (double-click a bullet, or a single
     // click in readonly mode) goes through op.ts's expand()/collapse(),
@@ -230,6 +239,35 @@ export async function confirmQuit(): Promise<boolean> {
   outliner.clearChanged()
   syncTitle()
   return true
+}
+
+// True while Run selection is asking, so that a second Cmd-/ (a menu
+// accelerator still fires with a dialog open) can't stack a second prompt and
+// run the line twice.
+let confirmingRun = false
+
+/**
+ * Reorg > Run selection, for both the menu item and the library's own Cmd-/.
+ *
+ * The line runs as JavaScript with everything this window can do, and it may
+ * have come from a file someone else wrote, so it is always shown first.
+ */
+export async function runSelection(): Promise<void> {
+  if (confirmingRun) return
+  confirmingRun = true
+  try {
+    let shown: string
+    do {
+      shown = outliner.getLineText() ?? ''
+      if (!(await confirmRun(shown))) return
+      // Other menu commands still work while the prompt is open and can move
+      // the cursor, so what would run now may not be what was approved.
+    } while (shown !== (outliner.getLineText() ?? ''))
+    outliner.runSelection()
+    syncTitle()
+  } finally {
+    confirmingRun = false
+  }
 }
 
 /**

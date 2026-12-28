@@ -134,3 +134,49 @@ export function confirmDiscard(documentName: string): Promise<DiscardChoice> {
     return 'cancel'
   })
 }
+
+/**
+ * Shows the line Run selection is about to evaluate and asks whether to.
+ *
+ * Cancel comes first and takes the focus, so Return or Space pressed out of
+ * habit does not run anything.
+ */
+export function confirmRun(code: string): Promise<boolean> {
+  const form = document.createElement('form')
+  form.method = 'dialog'
+  form.className = 'confirm-run'
+
+  const heading = document.createElement('h2')
+  heading.textContent = 'Run this line as JavaScript?'
+  form.appendChild(heading)
+
+  const line = document.createElement('pre')
+  // textContent: the line is outside data, shown exactly as it would be run.
+  line.textContent = code
+  form.appendChild(line)
+
+  const detail = document.createElement('p')
+  detail.textContent =
+    'It can read and change this document and its file, and use the network. Only run code you trust.'
+  form.appendChild(detail)
+
+  const buttons = document.createElement('div')
+  buttons.className = 'confirm-run-buttons'
+  form.appendChild(buttons)
+
+  const cancel = document.createElement('button')
+  cancel.type = 'submit'
+  cancel.value = 'cancel'
+  cancel.textContent = 'Cancel'
+  cancel.autofocus = true
+  buttons.appendChild(cancel)
+
+  const run = document.createElement('button')
+  run.type = 'submit'
+  run.value = 'run'
+  run.textContent = 'Run'
+  buttons.appendChild(run)
+
+  // Esc leaves returnValue empty, so it cancels too.
+  return showModal(form).then((value) => value === 'run')
+}

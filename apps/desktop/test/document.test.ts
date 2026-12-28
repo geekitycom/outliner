@@ -52,7 +52,15 @@ beforeEach(() => {
   initDocument(outliner)
 })
 
-afterEach(() => clearMocks())
+afterEach(() => {
+  // An outline keeps the caret until something else takes it, even once it is
+  // off the page. Without this, Cmd-/ in the next test would go to this one's.
+  const field = document.createElement('input')
+  document.body.appendChild(field)
+  field.focus()
+  field.blur()
+  clearMocks()
+})
 
 describe('choosing files through native dialogs', () => {
   it('opens the chosen file in a blank tab', async () => {
@@ -150,6 +158,7 @@ describe('Run selection', () => {
     await settle()
 
     expect(document.querySelectorAll('dialog')).toHaveLength(1)
+    await answer('')
   })
 
   it('asks again when the line changed while the prompt was open', async () => {
@@ -160,6 +169,7 @@ describe('Run selection', () => {
 
     expect(ran()).toBeUndefined()
     expect(dialog()!.textContent).toContain('globalThis.ran = "other"')
+    await answer('')
   })
 
   it('tells Rust the document has unsaved changes once it has run', async () => {
@@ -167,6 +177,6 @@ describe('Run selection', () => {
     await settle()
     await answer('run')
 
-    expect(called('set_dirty').at(-1)).toEqual({ label: 'main', dirty: true })
+    expect(called('set_dirty').pop()).toEqual({ label: 'main', dirty: true })
   })
 })

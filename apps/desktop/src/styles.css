@@ -163,6 +163,41 @@ body {
   padding: 6px 14px;
 }
 
+/* Run selection prompt (modal.ts). The line scrolls rather than pushing the
+   buttons off screen, and wraps so none of it is hidden to the right. */
+.confirm-run h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+
+.confirm-run pre {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f4f2ef;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.confirm-run p {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.confirm-run-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.confirm-run-buttons button {
+  padding: 6px 14px;
+}
+
 /* Help ▸ Keyboard Shortcuts sheet (shortcuts.ts). Wider than the default
    .app-modal max-width since it's a reference table, not a short prompt. */
 .app-modal:has(.shortcuts) {
