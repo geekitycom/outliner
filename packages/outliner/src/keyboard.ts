@@ -70,13 +70,7 @@ export function handleKeydown(event: KeyboardEvent): void {
           event.preventDefault()
           op.deleteLine()
         }
-      } else if (op.inTextMode()) {
-        const cursor = op.getCursor()
-        if (cursor && !cursor.classList.contains('dirty')) {
-          op.saveState()
-          cursor.classList.add('dirty')
-        }
-      } else {
+      } else if (!op.inTextMode()) {
         keyCaptured = true
         event.preventDefault()
         op.deleteLine()
@@ -259,13 +253,7 @@ export function handleKeydown(event: KeyboardEvent): void {
     }
 
     case 'delete':
-      if (op.inTextMode()) {
-        const cursor = op.getCursor()
-        if (cursor && !cursor.classList.contains('dirty')) {
-          op.saveState()
-          cursor.classList.add('dirty')
-        }
-      } else {
+      if (!op.inTextMode()) {
         keyCaptured = true
         event.preventDefault()
         op.deleteLine()
@@ -334,21 +322,16 @@ export function handleKeydown(event: KeyboardEvent): void {
       break
   }
 
-  if (keyCaptured) return
+  // In text mode the browser does the typing, and events.ts hears about it.
+  if (keyCaptured || op.inTextMode()) return
   const typed = typedBy(event)
   const node = op.getCursor()
   if (typed === 'nothing' || !node) return
-  if (op.inTextMode()) {
-    if (!node.classList.contains('dirty')) op.saveState()
-    node.classList.add('dirty')
-    op.markChanged()
-    return
-  }
   op.setTextMode(true)
-  op.saveState()
-  node.classList.add('dirty')
   if (typed === 'text') {
+    op.saveState()
     o.editor.edit(node, true)
+    node.classList.add('dirty')
     op.markChanged()
   } else {
     // Nothing may come of it, so leave the old text for the browser to replace.

@@ -161,6 +161,23 @@ export function bindEvents(o: Outliner): void {
   }
   root.addEventListener('contextmenu', onContextMenu)
 
+  // --- typing ---------------------------------------------------------------
+  // Heard from the browser, not guessed from key presses: a cut, dictation or an
+  // emoji picker changes text with no key press that says so. `dirty` marks a
+  // headline whose text from before this run of typing is already saved for undo.
+  root.addEventListener('beforeinput', (e) => {
+    if (suspended() || readonly()) return
+    const node = closestNode(e.target as Element)
+    if (!node || node.classList.contains('dirty')) return
+    op.saveState()
+    node.classList.add('dirty')
+  })
+
+  root.addEventListener('input', () => {
+    if (suspended() || readonly()) return
+    op.markChanged()
+  })
+
   // --- blur / focusout ------------------------------------------------------
   root.addEventListener('focusout', (e) => {
     if (suspended()) return
