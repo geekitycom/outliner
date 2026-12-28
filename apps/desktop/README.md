@@ -123,7 +123,8 @@ start a fresh group.
   *which window is focused*, not anything about its document.
 - **Open…** (`Cmd/Ctrl-O`) — native file picker runs in the focused window, then:
   - if that window is a **blank, untouched Untitled tab** (no path *and* not dirty), the chosen
-    file loads into it in place — there's nothing to lose.
+    file loads into it in place — there's nothing to lose. If you type before the file has been
+    read, what you typed stays and the file opens in a new tab.
   - otherwise (it has a path, or is dirty, or both), that tab's document is left completely alone
     and the file opens in a **new tab**, grouped with the window that opened it
     (`open_path_in_new_tab` in `src-tauri/src/lib.rs`).
@@ -286,7 +287,8 @@ design note 12 for why. The predefined native items are not in that file and nev
     outline levels.
   - **Toggle comment** (`Cmd/Ctrl-\`) — `toggleComment()`.
   - **Run selection** (`Cmd/Ctrl-/`) — evaluates the headline as JavaScript, after a prompt that
-    shows the line and asks. Cancel is the default. See design note 13.
+    shows the line and asks. Cancel is the default, and long code has to be scrolled to its end
+    first. See design note 13.
   - **Delete Line** (no accelerator) — `deleteLine()`.
   - **Promote** (`Cmd/Ctrl-[`) / **Demote** (`Cmd/Ctrl-]`) — `promote()` / `demote()`.
   - **Sort** (no accelerator) — `sort()`.
@@ -451,7 +453,9 @@ state. `syncTitle()` in `src/document.ts` is the single call site. The library h
 its changed flag, so a `MutationObserver` on the outliner's container runs `syncTitle()` after any
 DOM change. That covers menu commands, typing, paste, drag and title edits without each one having
 to remember to report itself. Save, load and Don't Save clear the flag without necessarily touching
-the DOM, so they call it directly. It only calls `set_dirty` when the value differs from what was
+the DOM, so they call it directly. Two edits mark the document changed with no DOM change: leaving
+the title, and Cmd-B with nothing selected. A `focusout` and a `keydown` listener cover those. It
+only calls `set_dirty` when the value differs from what was
 last sent, so this isn't an IPC round trip per character typed or cursor move.
 
 The map entry **must** be removed when a window is destroyed, and this has to happen in Rust
@@ -692,6 +696,11 @@ that look loose:
   in an outline would run script. What it does mean is that Run selection executes with everything
   the window can do, on a line that may have come from someone else's file. So `runSelection()` in
   `document.ts` shows the line and asks first, for the menu item and for the library's own Cmd-/.
+  Nothing in the line may be out of sight when **Run** is used, because padding could otherwise push
+  code below the fold. `confirmRun()` in `modal.ts` shows invisible and bidi characters as escapes,
+  replaces a run of more than eight with a count, and starts a new line after every character that
+  ends a `//` comment. If the code does not fit, **Run** stays off until you scroll to the end. The
+  minimum window size of 400 by 300 keeps the whole prompt on screen.
 - `style-src 'unsafe-inline'`. The library injects a `<style>` element for its icons and another for
   its preferences. If `index.html` ever gains a `<style>` element, Tauri will add a nonce to this
   directive and browsers then ignore `'unsafe-inline'`, so keep styles in CSS files.
