@@ -4,6 +4,7 @@ import type { Outliner } from './outliner'
 import type { Direction, NodeRef as NodeRefApi } from './types'
 import { DOWN, LEFT, RIGHT } from './constants'
 import { NodeAttributes } from './attributes'
+import { parseXml } from './xml'
 import {
   childNodes,
   childOl,
@@ -71,13 +72,14 @@ export class NodeRef implements NodeRefApi {
   }
 
   insertXml(opml: string, dir: Direction = RIGHT): boolean {
+    const doc = parseXml(opml)
+    if (!doc) return false
     this.o.op.saveState()
     const node = this.element
     let level = nodeParents(node).length + 1
     if (dir === RIGHT) level += 1
     else if (dir === LEFT) level -= 1
 
-    const doc = new DOMParser().parseFromString(opml, 'application/xml')
     const body = doc.querySelector('body')
     const nodes: HTMLLIElement[] = []
     if (body) {

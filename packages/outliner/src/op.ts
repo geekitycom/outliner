@@ -6,6 +6,7 @@ import { UP, DOWN, LEFT, RIGHT, FLATUP, FLATDOWN, COMPUTED_HEAD_FIELDS } from '.
 import { NodeAttributes } from './attributes'
 import { NodeRef } from './noderef'
 import { escapeXml } from './util'
+import { parseXml } from './xml'
 import { declarationsOn, startTag } from './namespaces'
 import type { Declarations } from './namespaces'
 import { encodeQuotes, isAllowedUrl } from './markup'
@@ -1080,17 +1081,16 @@ export class Op {
     }
   }
 
+  /** False, with nothing changed, if `opmltext` does not parse. */
   insertXml(opmltext: string | Document, dir: Direction = DOWN): boolean {
+    const doc = parseXml(opmltext)
+    if (!doc) return false
     this.saveState()
     const cursor = this.getCursor()!
     let level = nodeParents(cursor).length + 1
     if (dir === RIGHT) level += 1
     else if (dir === LEFT) level -= 1
 
-    const doc =
-      typeof opmltext === 'string'
-        ? new DOMParser().parseFromString(opmltext, 'application/xml')
-        : opmltext
     const body = doc.querySelector('body')
     const nodes: HTMLLIElement[] = []
     if (body) {
@@ -1560,17 +1560,16 @@ export class Op {
     return opml
   }
 
-  /** @param flInsertRawHtml Trusted HTML only: headline text goes into the page
+  /** False, with nothing changed, if `xmlText` does not parse.
+   *  @param flInsertRawHtml Trusted HTML only: headline text goes into the page
    *    as is, and any script in it runs. See `Outliner.loadOpml`. */
   xmlToOutline(
     xmlText: string | Document,
     flSetFocus = true,
     flInsertRawHtml?: boolean,
   ): boolean {
-    const doc =
-      typeof xmlText === 'string'
-        ? new DOMParser().parseFromString(xmlText, 'application/xml')
-        : xmlText
+    const doc = parseXml(xmlText)
+    if (!doc) return false
     // Loading a document replaces the whole tree, which would leave any
     // hoist frames pointing at detached nodes from the old one.
     this.hoistStack = []

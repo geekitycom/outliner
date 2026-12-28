@@ -19,6 +19,7 @@ import { bindEvents } from './events'
 import { injectIconStyles } from './icons'
 import { installGlobals } from './globals'
 import { TitleRow } from './titleRow'
+import { parseXml } from './xml'
 import { register } from './runtime'
 import { place, registerOutline, suspended } from './caret'
 import type { OutlineOwner } from './caret'
@@ -426,14 +427,18 @@ export class Outliner {
   // --- content I/O ----------------------------------------------------------
 
   /**
-   * Load an OPML document, replacing the outline.
+   * Load an OPML document, replacing the outline. If `opml` is not well-formed XML,
+   * return false and leave the outline as it is, along with its undo step, its
+   * unsaved changes and any edit in progress.
    *
    * Headline text is treated as untrusted (see markup.ts) unless `rawHtml` is
    * true. **Pass `rawHtml` only for a document your app wrote itself**: every
    * headline is then assigned to `innerHTML` as is, so any script in it runs
    * with your page's privileges.
    */
-  loadOpml(opml: string | Document, setFocus = true, rawHtml = false): void {
+  loadOpml(opml: string | Document, setFocus = true, rawHtml = false): boolean {
+    const doc = parseXml(opml)
+    if (!doc) return false
     // Discard -- never commit -- a title-row edit still in progress. The edit
     // belongs to the document being replaced, so committing it writes one
     // document's text into another's head.
@@ -452,7 +457,7 @@ export class Outliner {
     this.titleRowCtl.abortEdit()
     // Undoing past a load would put the last document's headlines in this one.
     this.state.change = null
-    this.op.xmlToOutline(opml, setFocus, rawHtml)
+    return this.op.xmlToOutline(doc, setFocus, rawHtml)
   }
 
   // Both of these are *serializers* — they produce the document a caller is
@@ -499,6 +504,8 @@ export class Outliner {
     return subsOnly ? this.op.cursorToXmlSubsOnly() : this.op.cursorToXml()
   }
 
+  /** Insert the headlines of an OPML document. Returns false, and changes nothing,
+   *  if it is not well-formed XML. */
   insertXml(opml: string | Document, dir?: Direction): boolean {
     return this.op.insertXml(opml, dir)
   }
@@ -750,19 +757,25 @@ export class Outliner {
 
   // --- remote open / save (fetch-based; endpoints must be provided) ---------
 
-  async open(id: string, openUrl: string): Promise<void> {
+  /**
+   * Fetch an outline from `openUrl` and load it. Returns false, and leaves the
+   * outline as it is, if the request fails, the status is not 2xx, or the answer
+   * is not well-formed XML.
+   */
+  async open(id: string, openUrl: string): Promise<boolean> {
     const params = new URLSearchParams()
     if (/^http.+$/.test(id)) params.set('url', id)
     else params.set('id', id)
     try {
       const res = await fetch(openUrl, { method: 'POST', body: params })
-      const text = await res.text()
       // Through loadOpml(), not op.xmlToOutline() directly, so a remote open
       // discards a pending title-row edit the same way a local one does.
-      this.loadOpml(text)
+      if (res.ok && this.loadOpml(await res.text())) return true
     } catch {
-      if (this.root.querySelectorAll('.concord-node').length === 0) this.op.wipe()
+      // No answer. The outline is still what it was.
     }
+    if (this.root.querySelectorAll('.concord-node').length === 0) this.op.wipe()
+    return false
   }
 
   /**

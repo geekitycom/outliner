@@ -280,6 +280,19 @@ hoist and the cursor where they are.
 Deleting the last headline in a hoisted view leaves an empty one in its place, as it
 does at the real root. The rest of the document is not affected.
 
+### Loading
+
+`loadOpml(opml)` replaces the outline and returns `true`. If `opml` is not well-formed
+XML, it returns `false` and changes nothing: the outline, its undo step, its unsaved
+changes and an open title-row edit all stay. Check the result before you treat a file
+as open. Otherwise the next save writes the old outline over the new file.
+`insertXml()` follows the same rule.
+
+`await outliner.open(id, url)` posts `id` to your server (as `url` if it is an `http`
+address) and loads the answer. It resolves to `false`, and leaves the outline alone,
+if the request fails, the status is not 2xx, or the answer does not parse. To empty
+the outline, call `wipe()`.
+
 ### Saving
 
 `await outliner.save(id, url)` posts the document to your server as form fields
