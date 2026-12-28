@@ -73,11 +73,8 @@ async function closeTab(): Promise<void> {
 // moving on to the next window (or finishing) — see the README's "Quit"
 // design note for the full shape, which Close Window's tab-group walk
 // reuses. `confirm` is which prompt decides "is it safe to proceed":
-// confirmQuit() for Quit (it also clears this window's own changed state,
-// since Quit leaves the window open — see confirmQuit's own doc comment in
-// document.ts for why that matters there); confirmClose() for Close
-// Window (it doesn't need to clear anything itself, since Rust destroys
-// the window right after a truthy response — same as closeTab() above).
+// confirmQuit() for Quit, which leaves the window open, or confirmClose() for
+// Close Window, where Rust destroys it right after a truthy response.
 async function handleFlowPrompt(confirm: () => Promise<boolean>): Promise<void> {
   if (unsavedPromptOpen) {
     // Another prompt already owns this window's dialog (Close Tab racing

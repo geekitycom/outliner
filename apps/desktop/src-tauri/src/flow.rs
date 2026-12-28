@@ -28,9 +28,8 @@ pub const PROMPT_QUIT: &str = "menu-quit";
 
 /// The Close Window equivalent of `PROMPT_QUIT`. A *different* event, not a
 /// parameter on one shared event, because the frontend genuinely does
-/// something different with each: a window survives a quit (so Don't Save
-/// has to clear the frontend's own changed flag — see the exit-deadlock
-/// reasoning on `Step::Exit`), while a window closed by this flow does not.
+/// something different with each: after Don't Save a window stays open until
+/// the whole quit is settled, while this flow closes it straight away.
 pub const PROMPT_CLOSE_GROUP: &str = "menu-close-window-group";
 
 /// Which multi-window flow, if any, is currently walking windows one at a
@@ -48,7 +47,16 @@ pub const PROMPT_CLOSE_GROUP: &str = "menu-close-window-group";
 /// second chance to get them subtly different.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Flow {
-  Quit,
+  /// `answered` holds the windows that chose Save or Don't Save. They are not
+  /// asked again, and the dirty map keeps saying what their frontends report,
+  /// so there is nothing to put back if a later window cancels.
+  Quit {
+    answered: BTreeSet<String>,
+  },
+  /// A quit that will not go through, because an answered window was edited
+  /// again. It lasts until the prompt that is still open gets its answer, so
+  /// that no other flow can start on top of that prompt.
+  QuitStopped,
   /// The tabs still to visit, in order. A label is removed from this list
   /// when the walk reaches it, *before* it is prompted — so the answer that
   /// comes back later resumes from the rest of the list rather than
@@ -107,14 +115,13 @@ pub enum Input {
   /// Note what this variant is NOT: it is not a synthetic
   /// `Resolved { Proceed }`, which was the first shape considered. That would
   /// have the adapter claim a person answered a prompt nobody ever saw — and
-  /// the machine, believing it, would emit `MarkClean` for a window that no
-  /// longer exists (`MarkClean` *inserts*, so it would resurrect a dirty-map
-  /// entry the `Destroyed` cleanup had already dropped) and, on the Close
-  /// Window walk, a `Destroy` justified by a decision the user never made.
+  /// the machine, believing it, would on the Close Window walk emit a
+  /// `Destroy` justified by a decision the user never made.
   /// "This window is gone" is an observation; "therefore skip it" is a
   /// decision, and decisions belong in here.
   Vanished { label: String },
-  /// A window's frontend reported unsaved changes.
+  /// A window's frontend reported unsaved changes. After Don't Save, when the
+  /// document was unsaved already, it does so only for a new edit.
   Edited { label: String },
 }
 
@@ -128,12 +135,6 @@ pub enum Step {
   /// hygiene rather than correctness — it keeps the map from accumulating
   /// one entry per window ever opened.
   Forget { label: String },
-  /// Record that a window has no unsaved work, right now, without waiting
-  /// for its frontend's own `set_dirty` call to arrive. That call and the
-  /// prompt's answer are sent in order from the same webview, but nothing
-  /// guarantees Rust *processes* two independent IPC calls in send order,
-  /// and racing that would make the flow's progress non-deterministic.
-  MarkClean { label: String },
   /// Focus this window and ask its frontend to run the unsaved-changes
   /// prompt named by `event`. Focus is best-effort: a window that cannot be
   /// focused still gets the prompt, because failing the whole flow on it
@@ -148,15 +149,10 @@ pub enum Step {
   Destroy { label: String },
   /// Quit the process.
   ///
-  /// This is only ever emitted when no live window is dirty, and that is
-  /// load-bearing rather than merely tidy: the adapter's `app.exit(0)`
-  /// re-triggers `RunEvent::ExitRequested`, which re-checks the very same
-  /// dirty state through the very same `Windows` snapshot. The flow does not
-  /// get past that check with a bypass flag — it gets past it by having made
-  /// the state genuinely honest first (`MarkClean` above, plus the
-  /// frontend's own `clearChanged()` on the Don't Save path). A bypass flag
-  /// would work right up until something else exited the app, and would make
-  /// the check a lie the rest of the time.
+  /// This is only ever emitted once every live window with unsaved work has
+  /// answered. Those that chose Don't Save are still dirty, so the adapter's
+  /// `app.exit(0)` must not be held to the "nothing dirty" check that
+  /// `RunEvent::ExitRequested` makes for an exit nobody was asked about.
   Exit,
 }
 
@@ -232,14 +228,14 @@ impl Windows {
     self.dirty.contains(label)
   }
 
-  /// The next window a Quit should ask about, or `None` when there is
-  /// nothing left to ask.
+  /// The next window a Quit should ask about, or `None` when every dirty
+  /// window is among those that have `answered`.
   ///
   /// Which dirty window goes first is not specified behaviour — the map this
   /// is derived from is unordered — but *some* fixed order is, so that a
   /// test can name the window it expects. Lowest label wins.
-  pub fn next_dirty(&self) -> Option<&str> {
-    self.dirty.iter().next().map(|s| s.as_str())
+  pub fn next_dirty(&self, answered: &BTreeSet<String>) -> Option<&str> {
+    self.dirty.iter().find(|label| !answered.contains(*label)).map(|s| s.as_str())
   }
 
   /// Whether any window that still exists has unsaved work. This is the
@@ -252,14 +248,6 @@ impl Windows {
   /// Dirty-map entries for windows that no longer exist.
   pub fn stale(&self) -> &[String] {
     &self.stale
-  }
-
-  /// This snapshot with `label` no longer dirty — how the world looks once a
-  /// `MarkClean` step has been carried out.
-  fn marked_clean(&self, label: &str) -> Windows {
-    let mut next = self.clone();
-    next.dirty.remove(label);
-    next
   }
 
   /// This snapshot with `label` gone entirely — how the world looks once a
@@ -351,7 +339,7 @@ pub fn advance(pending: Option<&Flow>, input: Input, windows: &Windows) -> Outco
     // The running flow is left exactly as it was and nothing happens.
     Input::StartQuit => match pending {
       Some(running) => unchanged(running),
-      None => drive(Flow::Quit, windows, Vec::new()),
+      None => drive(Flow::Quit { answered: BTreeSet::new() }, windows, Vec::new()),
     },
     Input::StartCloseGroup { group } => match pending {
       Some(running) => unchanged(running),
@@ -359,7 +347,13 @@ pub fn advance(pending: Option<&Flow>, input: Input, windows: &Windows) -> Outco
     },
     Input::Resolved { label, response } => resolved(pending, &label, response, windows),
     Input::Vanished { label } => vanished(pending, &label, windows),
-    Input::Edited { .. } => Outcome { pending: pending.cloned(), steps: Vec::new() },
+    Input::Edited { label } => Outcome {
+      pending: match pending {
+        Some(Flow::Quit { answered }) if answered.contains(&label) => Some(Flow::QuitStopped),
+        _ => pending.cloned(),
+      },
+      steps: Vec::new(),
+    },
   }
 }
 
@@ -420,51 +414,39 @@ fn resolved(pending: Option<&Flow>, label: &str, response: Response, windows: &W
     };
   }
 
-  // Marked clean here rather than left to the frontend's own `set_dirty`
-  // call: that call and this answer are sent in order from the same webview,
-  // but nothing guarantees Rust *processes* two independent IPC calls in
-  // send order, and racing that would make the walk's progress
-  // non-deterministic.
-  let mut steps = vec![Step::MarkClean {
-    label: label.to_string(),
-  }];
-  let Some(flow) = pending else {
-    // An answer with nothing pending should not be possible — only a
-    // `Step::Prompt` asks the question — but if one arrives, the fact it
-    // reports is still true: the frontend has saved or discarded, so a map
-    // that said otherwise would be a lie that blocks the *next* quit.
-    return Outcome { pending: None, steps };
-  };
-
-  // The rest of this call has to reason about the world it is itself
-  // creating, not the one it was handed: the window that just answered is no
-  // longer dirty (and, for Close Window, no longer there at all), and asking
-  // about it again would prompt it forever.
-  let windows = match flow {
-    // Quit leaves every window open until the very end — the process exit
-    // itself is what closes them.
-    Flow::Quit => windows.marked_clean(label),
-    Flow::CloseGroup { .. } => {
-      // Close Window's whole point is to actually close each tab, so a tab
-      // that has resolved its prompt is destroyed right here. This is also
-      // why its frontend prompt does not clear its own changed flag the way
-      // the Quit one does: this window is about to stop existing, and its
-      // dirty entry goes with it.
-      steps.push(Step::Destroy {
-        label: label.to_string(),
-      });
-      windows.destroyed(label)
+  match pending.cloned() {
+    // An answer with nothing pending should not be possible: only a
+    // `Step::Prompt` asks the question.
+    None => Outcome {
+      pending: None,
+      steps: Vec::new(),
+    },
+    // Every window stays open until the process exits, because a later one can
+    // still cancel.
+    Some(Flow::Quit { mut answered }) => {
+      answered.insert(label.to_string());
+      drive(Flow::Quit { answered }, windows, Vec::new())
     }
-  };
-
-  drive(flow.clone(), &windows, steps)
+    Some(Flow::QuitStopped) => drive(Flow::QuitStopped, windows, Vec::new()),
+    // Close Window's whole point is to actually close each tab, so a tab that
+    // has resolved its prompt is destroyed right here. The walk then has to
+    // reason about the world without it.
+    Some(flow @ Flow::CloseGroup { .. }) => drive(
+      flow,
+      &windows.destroyed(label),
+      vec![Step::Destroy {
+        label: label.to_string(),
+      }],
+    ),
+  }
 }
 
 /// Works out the next thing to wait on, appending to `steps` whatever has to
 /// happen before then.
 fn drive(flow: Flow, windows: &Windows, mut steps: Vec<Step>) -> Outcome {
   match flow {
-    Flow::Quit => {
+    Flow::QuitStopped => Outcome { pending: None, steps },
+    Flow::Quit { answered } => {
       // Hygiene, not correctness: `next_dirty` already ignores these (see
       // `Windows`). Dropping them keeps the map down to the windows that
       // exist, rather than one entry per window ever opened.
@@ -474,22 +456,17 @@ fn drive(flow: Flow, windows: &Windows, mut steps: Vec<Step>) -> Outcome {
           .iter()
           .map(|label| Step::Forget { label: label.clone() }),
       );
-      match windows.next_dirty() {
+      match windows.next_dirty(&answered) {
         Some(label) => {
           steps.push(Step::Prompt {
             label: label.to_string(),
             event: PROMPT_QUIT,
           });
           Outcome {
-            pending: Some(Flow::Quit),
+            pending: Some(Flow::Quit { answered }),
             steps,
           }
         }
-        // Nothing left to ask about, and — because that answer came from
-        // `Windows` rather than from a flag this flow set — the dirty state is
-        // genuinely honest at this moment. That is what stops the adapter's
-        // `app.exit(0)` from being bounced straight back by `ExitRequested`'s
-        // own check. See `Step::Exit`.
         None => {
           steps.push(Step::Exit);
           Outcome { pending: None, steps }
@@ -558,6 +535,12 @@ mod tests {
     labels.iter().map(|l| l.to_string()).collect()
   }
 
+  fn quit(answered: &[&str]) -> Flow {
+    Flow::Quit {
+      answered: answered.iter().map(|l| l.to_string()).collect(),
+    }
+  }
+
   // ---- Windows: the one place staleness is handled -----------------------
 
   /// The bug this rules out, in one test: a window closed through the
@@ -571,7 +554,7 @@ mod tests {
 
     assert!(!windows.is_dirty("win-1"));
     assert!(!windows.is_live("win-1"));
-    assert_eq!(windows.next_dirty(), None);
+    assert_eq!(windows.next_dirty(&BTreeSet::new()), None);
     assert!(!windows.any_dirty());
     assert_eq!(windows.stale(), &["win-1".to_string()]);
   }
@@ -607,7 +590,7 @@ mod tests {
         event: "menu-quit",
       }]
     );
-    assert_eq!(outcome.pending, Some(Flow::Quit));
+    assert_eq!(outcome.pending, Some(quit(&[])));
   }
 
   /// A dirty entry for a window that has already gone must not stop the walk
@@ -632,7 +615,7 @@ mod tests {
         },
       ]
     );
-    assert_eq!(outcome.pending, Some(Flow::Quit));
+    assert_eq!(outcome.pending, Some(quit(&[])));
   }
 
   // ---- deliver_prompt: the adapter's one judgement call -------------------
@@ -759,9 +742,6 @@ mod tests {
           Step::Forget { label } => {
             self.dirty.remove(label);
           }
-          Step::MarkClean { label } => {
-            self.dirty.insert(label.clone(), false);
-          }
           Step::Prompt { label, event } => {
             // The window is destroyed right here, after the snapshot the
             // machine decided from and before this prompt lands.
@@ -795,13 +775,7 @@ mod tests {
             self.live.retain(|l| l != label);
             self.dirty.remove(label);
           }
-          Step::Exit => {
-            // The exit re-enters RunEvent::ExitRequested, which re-checks
-            // the same state through the same accessor. Recording the
-            // answer here is how the exit-deadlock property gets asserted
-            // rather than argued about.
-            self.exited = !self.windows().any_dirty();
-          }
+          Step::Exit => self.exited = true,
         }
         if carried_out {
           self.log.push(step);
@@ -871,32 +845,6 @@ mod tests {
     assert_eq!(app.pending, None);
   }
 
-  /// The exit-deadlock property, pinned. `app.exit(0)` re-triggers
-  /// `RunEvent::ExitRequested`, which re-checks the dirty state — so the
-  /// flow only gets to exit if that state is *genuinely* clean by then, with
-  /// no bypass flag anywhere. `App::exited` is set only when the re-check
-  /// agrees, so a machine that reached Exit while a live window was still
-  /// dirty would leave it false: the app that refuses to quit against its
-  /// own exit call.
-  #[test]
-  fn quit_only_exits_once_the_dirty_state_is_honestly_clean() {
-    let mut app = App::new(&[("win-1", true)], &["win-1"]);
-
-    app.send(Input::StartQuit);
-    assert!(!app.exited, "must not exit while win-1 is unresolved");
-
-    app.send(Input::Resolved {
-      label: "win-1".to_string(),
-      response: Response::Proceed,
-    });
-
-    assert!(
-      app.exited,
-      "the re-entrant dirty check must let this exit through"
-    );
-    assert!(!app.windows().any_dirty());
-  }
-
   /// Cancel is not "skip this window" — it abandons the whole flow. Nothing
   /// further is prompted, nothing closes, the app does not quit, and
   /// `pending` is cleared so a later Cmd-Q can start over. An aborted flow
@@ -927,9 +875,10 @@ mod tests {
     // an admission that the work is dealt with.
     assert!(app.windows().is_dirty("win-2"));
 
-    // And the app can still quit afterwards.
+    // And the app can still quit afterwards. That is a new quit, so it starts
+    // over with every window that is still dirty.
     app.send(Input::StartQuit);
-    assert_eq!(app.prompted(), vec!["win-1", "win-2", "win-2"]);
+    assert_eq!(app.prompted(), vec!["win-1", "win-2", "win-1"]);
   }
 
   /// Don't Save, or Save, in one window and then Cancel in another. Only the
@@ -1082,7 +1031,7 @@ mod tests {
       vec!["win-2"],
       "win-1 had gone by the time its prompt ran: the walk must move on to win-2"
     );
-    assert_eq!(app.pending, Some(Flow::Quit), "still waiting on win-2's answer");
+    assert_eq!(app.pending, Some(quit(&[])), "still waiting on win-2's answer");
     assert!(
       app.log.contains(&Step::Forget {
         label: "win-1".to_string()
@@ -1146,7 +1095,7 @@ mod tests {
     app.send(Input::StartQuit);
 
     assert_eq!(app.prompted(), vec!["win-1"]);
-    assert_eq!(app.pending, Some(Flow::Quit), "the first walk is left running");
+    assert_eq!(app.pending, Some(quit(&[])), "the first walk is left running");
   }
 
   /// Same guard across the two flows: Close Window pressed during a Quit
@@ -1162,7 +1111,7 @@ mod tests {
     });
 
     assert_eq!(quitting.prompted(), vec!["win-1"]);
-    assert_eq!(quitting.pending, Some(Flow::Quit));
+    assert_eq!(quitting.pending, Some(quit(&[])));
     assert!(!quitting.log.iter().any(|s| matches!(s, Step::Destroy { .. })));
 
     let mut closing = App::new(&[("win-1", true), ("win-2", true)], &["win-1", "win-2"]);
