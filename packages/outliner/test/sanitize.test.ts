@@ -51,6 +51,8 @@ describe('rejected markup is shown as text and saved unchanged', () => {
     ['tab inside the scheme', '<a href="java\tscript:hit()">go</a>'],
     ['vbscript: link', '<a href="vbscript:hit()">go</a>'],
     ['data: link', '<a href="data:text/html,<script>hit()</script>">go</a>'],
+    ['blob: link', '<a href="blob:https://x.com/1">go</a>'],
+    ['tel: image', '<img src="tel:+15550100">'],
     ['file: link', '<a href="file:///etc/passwd">go</a>'],
     ['javascript: image', '<img src="javascript:hit()">'],
     ['non-image data: image', '<img src="data:text/html,hi">'],
@@ -108,12 +110,16 @@ describe('allowed markup renders and round-trips', () => {
     ['http link', '<a href="http://x.com/?a=1&b=2#c">go</a>'],
     ['https link', '<a href="https://x.com" title="t" target="_blank" rel="nofollow" class="u-url">go</a>'],
     ['mailto link', '<a href="mailto:a@x.com">go</a>'],
+    ['tel link', '<a href="tel:+15550100">go</a>'],
+    ['sms link', '<a href="sms:+15550100?body=hi">go</a>'],
+    ['ftp link', '<a href="ftp://x.com/a.txt">go</a>'],
     ['relative link', '<a href="../notes/today.html">go</a>'],
     ['link wrapping an image', '<a href="https://x.com"><img src="a.png"></a>'],
     ['> inside a value', '<a href="x" title="a > b">go</a>'],
     ['image', '<img src="https://x.com/a.png" alt="A" title="t" width="10" height="20" class="left">'],
     ['legacy image layout', '<img src="a.png" border="0" align="right" hspace="5" vspace="5">'],
     ['relative image', '<img src="images/a.png">'],
+    ['blob image', '<img src="blob:https://x.com/0b1c">'],
     ['inline raster image', '<img src="data:image/png;base64,iVBORw0KGgo=">'],
   ])('%s', (_name, text) => {
     const o = load(text)
@@ -301,7 +307,7 @@ describe('clicking a link', () => {
     return open.mock.calls
   }
 
-  it.each(['https://x.com/', 'http://x.com/', 'mailto:a@x.com', 'notes.html'])(
+  it.each(['https://x.com/', 'http://x.com/', 'mailto:a@x.com', 'tel:+15550100', 'notes.html'])(
     'opens %s, giving it no handle on this page',
     (href) => {
       expect(openedBy(href)).toEqual([[href, '_blank', 'noopener']])

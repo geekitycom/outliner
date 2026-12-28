@@ -195,8 +195,8 @@ the title row. With render mode on (the default) this inline markup is rendered:
 | Tag | Attributes | URLs |
 | --- | --- | --- |
 | `b` `strong` `i` `em` `strike` `del` | none | |
-| `a` | `href` `target` `rel` `class` `title` | relative, `http:`, `https:`, `mailto:` |
-| `img` | `src` `alt` `width` `height` `border` `align` `hspace` `vspace` `class` `title` | relative, `http:`, `https:`, `data:` for PNG, JPEG, GIF, WebP, AVIF and BMP |
+| `a` | `href` `target` `rel` `class` `title` | relative, `http:`, `https:`, `mailto:`, `tel:`, `sms:`, `ftp:` |
+| `img` | `src` `alt` `width` `height` `border` `align` `hspace` `vspace` `class` `title` | relative, `http:`, `https:`, `blob:`, `data:` for PNG, JPEG, GIF, WebP, AVIF and BMP |
 
 A tag with anything else on it stays in the headline as visible text. It is not
 stripped down to the allowed parts, because the outline is saved from what is on

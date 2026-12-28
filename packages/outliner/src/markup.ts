@@ -31,6 +31,11 @@ const RENDERED_TAGS = new Map<string, readonly string[]>([
 const OWN_CLASS =
   /(^|\s)(concord|node-icon|selected|selection-toolbar|editing|dirty|paste|draggable|drop-|dropdown-menu)/i
 
+const LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tel:', 'sms:', 'ftp:']
+/** `blob:` is for images alone: an image never runs script, but a blob opened
+ *  as a page runs with the privileges of the page that made it. */
+const IMAGE_SCHEMES = ['http:', 'https:', 'blob:']
+
 /** Raster formats only: SVG is the one image format that is also a document
  *  able to carry script. `<img>` would not run it, but nothing here should
  *  depend on where the URL is opened next. */
@@ -54,9 +59,9 @@ export function isAllowedUrl(use: 'link' | 'image', value: string): boolean {
   } catch {
     return false
   }
-  if (url.protocol === 'http:' || url.protocol === 'https:') return true
-  if (use === 'link') return url.protocol === 'mailto:'
-  return url.protocol === 'data:' && RASTER_DATA.test(url.pathname)
+  if (use === 'link') return LINK_SCHEMES.includes(url.protocol)
+  if (url.protocol === 'data:') return RASTER_DATA.test(url.pathname)
+  return IMAGE_SCHEMES.includes(url.protocol)
 }
 
 /** Make `url` safe to save inside a double-quoted attribute (see below). */
