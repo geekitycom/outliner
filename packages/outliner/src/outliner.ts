@@ -438,13 +438,14 @@ export class Outliner {
   //
   // A *getter* deliberately does not — `getTitle()`/`getHeaders()` stay
   // side-effect-free even though they too can read a stale-looking value
-  // mid-edit. Flushing commits the edit, marks the document changed and hands
-  // the caret back out of the field, so a getter that flushed would move the
-  // caret as a side effect of being asked a question. That is exactly the
-  // anti-pattern docs/adr/0001 exists to remove (`getFocusRoot()` used to
-  // steal the caret merely by being called). A caller who wants the pending
+  // mid-edit. Flushing writes the text into the document, marks it changed and
+  // fires `opHeadChange`, so a getter that flushed would change the document as
+  // a side effect of being asked a question. A caller who wants the pending
   // text settled can say so — Enter, or a blur — and one who is only reading
   // gets to read without changing anything.
+  //
+  // Flushing leaves the edit open and the caret where it is. See
+  // `TitleRow.flush()`.
   toOpml(ownerName?: string, ownerEmail?: string, ownerId?: string): string {
     this.titleRowCtl.flush()
     return this.op.outlineToXml(ownerName, ownerEmail, ownerId)
@@ -736,8 +737,8 @@ export class Outliner {
   }
 
   async save(id: string, saveUrl: string): Promise<unknown> {
+    const opml = this.toOpml() // first: it may settle a title-row edit
     if (!this.op.changed()) return undefined
-    const opml = this.op.outlineToXml()
     const body = new URLSearchParams({ opml, id })
     const res = await fetch(saveUrl, { method: 'POST', body })
     this.op.clearChanged()

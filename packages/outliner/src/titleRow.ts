@@ -54,7 +54,11 @@ export class TitleRow {
   /** The live claim on the caret, or null when no edit is open. Holding the
    *  disposable *is* holding the caret: there is no second flag saying so. */
   private release: (() => void) | null = null
-  private previousText = ''
+  /** What the field said when the edit began: where Esc goes back to. */
+  private originalText = ''
+  /** What the document holds for this edit: the original text until a
+   *  serializer or the end of the edit writes something newer. */
+  private committedText = ''
   /** The headline this edit began on, or null when it began on the document
    *  title. Resolved at beginEdit, not at commit — see beginEdit. */
   private editTarget: HTMLLIElement | null = null
@@ -113,20 +117,19 @@ export class TitleRow {
   }
 
   /**
-   * Commit an edit that is still open.
+   * Write an open edit into the document, without ending it.
    *
    * Called before serializing so a title the user has typed but not yet
    * blurred out of still makes it into the saved document — pressing Cmd-S
    * straight from the field would otherwise write the *previous* title.
    *
-   * Committing is deliberately a thing this row can be *asked* to do, rather
-   * than something that only happens on the way out of the field. Tying it to
-   * the caret being handed back — the obvious simplification once ownership
-   * moved into caret.ts — would mean Cmd-S could only save what was on screen
-   * by first throwing the user out of the field they are typing in.
+   * The edit stays open because the user is still in it. Ending it here handed
+   * back the claim while the field kept the focus, and since no new `focus`
+   * event follows, everything typed afterwards belonged to no edit and was
+   * never saved.
    */
   flush(): void {
-    if (this.editing()) this.commit()
+    if (this.editing()) this.write()
   }
 
   private beginEdit(): void {
@@ -137,7 +140,7 @@ export class TitleRow {
     // title after saving" bug.
     if (this.editing()) this.commit()
     if (this.o.prefs().readonly) return
-    this.previousText = this.text.textContent ?? ''
+    this.originalText = this.committedText = this.text.textContent ?? ''
     // Capture *what is being edited* now, not when the edit commits. The row
     // shows the document title at the root and the hoisted headline while
     // hoisted, and a hoist can land between the two: typing a title and then
@@ -169,6 +172,7 @@ export class TitleRow {
     }
   }
 
+  /** End the edit, keeping what was typed. */
   private commit(): void {
     const release = this.release
     if (!release) return
@@ -177,11 +181,18 @@ export class TitleRow {
     // class; every one of those paths has to see a row that is no longer
     // editing, or `refresh()` goes on refusing to update the text.
     this.release = null
-    const node = this.editTarget
-    this.editTarget = null
     release()
+    this.write()
+    this.editTarget = null
+    // The view may have moved on while the edit held the row still.
+    this.refresh()
+  }
+
+  private write(): void {
     const value = this.text.textContent ?? ''
-    if (value === this.previousText) return // no-op edit: don't dirty the document
+    if (value === this.committedText) return // no-op edit: don't dirty the document
+    this.committedText = value
+    const node = this.editTarget
     if (node) {
       // No isConnected guard here, deliberately: a hoisted headline is
       // *supposed* to be detached. applyHoist() stashes the displaced part of
@@ -196,19 +207,28 @@ export class TitleRow {
     this.o.op.markChanged()
   }
 
+  /**
+   * End the edit and put back the text from before it began — not from the last
+   * save. A save can come from an autosave the user never saw, so stopping there
+   * would leave them with half a title. If one did write the edit into the
+   * document, this takes it out again, which is a change like any other.
+   */
   private cancel(): void {
-    const release = this.release
-    this.release = null
-    this.editTarget = null
-    this.text.textContent = this.previousText
-    release?.()
-    drop(this.text) // the blur reaches commit(), already a no-op: the claim is gone
+    this.text.textContent = this.originalText
+    this.flush()
+    this.abortEdit()
   }
 
-  /** Force-cancel an in-progress edit, e.g. when the row is being removed
-   *  from the DOM because the `titleRow` pref was turned off mid-edit. */
+  /** End the edit without touching the document, e.g. when it is about to be
+   *  replaced, or may no longer be changed. */
   abortEdit(): void {
-    if (this.editing()) this.cancel()
+    const release = this.release
+    if (!release) return
+    this.release = null
+    this.editTarget = null
+    this.text.textContent = this.committedText
+    release()
+    drop(this.text) // the blur reaches commit(), already a no-op: the claim is gone
   }
 
   /**
@@ -241,7 +261,7 @@ export class TitleRow {
    * outline's keystroke dispatch with no way left to end it.
    */
   setReadonly(readonly: boolean): void {
-    // Before the attribute flips, while `cancel()` can still put the previous
+    // Before the attribute flips, while `abortEdit()` can still put the previous
     // text back into a field the browser will let it write to.
     if (readonly) this.abortEdit()
     this.text.setAttribute('contenteditable', readonly ? 'false' : 'true')
@@ -268,11 +288,20 @@ export class TitleRow {
    * keep it. `Outliner.loadOpml()` calls `abortEdit()` first for the one case
    * where keeping it would be wrong — the edit belongs to the document being
    * replaced.
+   *
+   * A hoist or de-hoist mid-edit settles it the same way. The row is about to
+   * show something else, so the caret goes back to the outline.
    */
   refresh(): void {
-    if (this.editing() && !holds(this.text)) this.commit()
-    if (this.editing()) return
-    this.text.textContent = this.currentText()
+    if (this.editing()) {
+      if (holds(this.text)) {
+        if (this.editTarget === this.o.op.hoistedNode()) return
+        drop(this.text) // -> blur -> commit()
+      }
+      this.commit()
+    }
+    const text = this.currentText()
+    if (this.text.textContent !== text) this.text.textContent = text
   }
 
   private currentText(): string {

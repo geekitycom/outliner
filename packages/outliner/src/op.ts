@@ -1339,8 +1339,11 @@ export class Op {
       }
       ct++
     }
+    // Through toOpml(), which settles a title-row edit: the headline it may be
+    // renaming is about to be replaced.
+    const xml = this.o.toOpml()
     const wasChanged = this.changed()
-    this.xmlToOutline(this.outlineToXml())
+    this.xmlToOutline(xml)
     const visible2 = Array.from(this.root.querySelectorAll('.concord-node'))
     ct = 1
     for (const n of visible2) {

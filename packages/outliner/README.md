@@ -334,30 +334,33 @@ currently looking at":
   first.
 
 It's editable in both states: click it (or Tab into it) to start editing;
-**Enter or blur commits, Esc cancels** and restores the previous text.
+**Enter or blur commits, Esc cancels** and restores the text from before the
+edit began, even if a save wrote part of the edit into the document (see below).
+In that case Esc also changes the document back and marks it changed.
 Committing at the root calls `setTitle()`; committing while hoisted renames
 the hoisted headline in place (and marks the document changed, like any
 other edit) — the rename survives `deHoist()`/`deHoistAll()`.
 
 **Serializing settles an edit that's still open.** `toOpml()` and `toText()`
-both commit whatever is in the row before they walk the tree, so a save taken
-straight from the field — Cmd-S without leaving it first — writes what's on
+both write whatever is in the row into the document before they walk the tree,
+so a save taken straight from the field — Cmd-S without leaving it first — writes what's on
 screen rather than the previous text. This matters most while hoisted, where
 the row is editing a *headline*: `toText()` doesn't emit the document title at
 all, so at the root a stale read is invisible, but hoisted it would write out
-body content one rename out of date. The **readers do not** do this:
-`getTitle()` and `getHeaders()` stay side-effect-free and can report a value
-the row has since been typed over. That's deliberate — committing marks the
-document changed and hands the caret back out of the field, and a getter that
-moved the caret merely by being asked a question is the bug `docs/adr/0001`
-exists to prevent.
+body content one rename out of date. The edit stays open and the caret stays in
+the field, so whatever is typed next is saved too. The **readers do not** settle
+anything: `getTitle()`, `getHeaders()` and `hasChanged()` stay side-effect-free
+and can report a value the row has since been typed over. That's deliberate:
+settling an edit changes the document, which a getter must not do.
+
+Hoisting or de-hoisting mid-edit commits the edit to the text it began on.
 
 With `prefs: { readonly: true }` the row **cannot be typed into at all** — not
 merely "typing is discarded on commit" — matching the outline below it, and
 whether readonly was set at construction or flipped later with
 `setReadonly()`. Turning readonly on while the row is mid-edit **abandons**
-that edit and restores the previous text: keeping it would perform the very
-document change readonly exists to forbid. (This is the one place the row
+that edit and restores the text the document holds: keeping it would perform the
+very document change readonly exists to forbid. (This is the one place the row
 does *not* settle an interrupted edit as a commit.)
 
 It is **deliberately outside the outline's cursor model** — arrow keys never

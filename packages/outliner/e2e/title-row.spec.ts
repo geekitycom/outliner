@@ -55,6 +55,25 @@ test.describe('title row', () => {
     expect(await toOpml(page)).toContain('<title>Renamed</title>')
   })
 
+  test('keeps saving what is typed after a save, without a click in between', async ({ page }) => {
+    await page.goto('/e2e/fixtures/title-row.html')
+    const title = page.locator('.concord-title-row .concord-text')
+
+    await title.click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.type('Budget')
+    expect(await toOpml(page)).toContain('<title>Budget</title>')
+
+    await expect(title).toBeFocused()
+    await page.keyboard.type(' 2027')
+    expect(await toOpml(page)).toContain('<title>Budget 2027</title>')
+
+    await page.keyboard.type('!')
+    await page.keyboard.press('Escape')
+    await expect(title).toHaveText('My Document')
+    expect(await toOpml(page)).toContain('<title>My Document</title>')
+  })
+
   // A native Save/Open panel takes focus away from the field without a blur
   // ever reaching it, so commit() never runs and the `editing` flag sticks.
   // That froze the row on stale text and made it permanently uneditable.

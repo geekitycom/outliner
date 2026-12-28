@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { Outliner } from '../src'
 import { mount, opml, bodyTree, headlineCount, keydown, KEY } from './helpers'
 
@@ -286,6 +286,7 @@ describe('title row (opt-in via prefs.titleRow)', () => {
     el.textContent = 'Unblurred'
 
     expect(o.toOpml()).toContain('<title>Unblurred</title>')
+    el.blur()
   })
 
   it('toText() includes a headline typed but not yet blurred out of', () => {
@@ -309,6 +310,144 @@ describe('title row (opt-in via prefs.titleRow)', () => {
     el.textContent = 'Renamed'
 
     expect(o.toText()).toContain('Renamed')
+    el.blur()
+  })
+
+  // Serializing settles the text without ending the edit: the caret stays in the
+  // field, no new focus event comes, and whatever is typed next is still an edit.
+
+  /** The `<head><title>` the outline would save. */
+  const savedTitle = (o: Outliner) =>
+    new DOMParser().parseFromString(o.toOpml(), 'application/xml')
+      .querySelector('head > title')?.textContent
+
+  /** An outline whose title, `Doc`, is being typed over and has just been saved. */
+  function savedMidEdit(): { o: Outliner; el: HTMLElement } {
+    const o = mount(opmlTitled('Doc', '<outline text="p"><outline text="c"/></outline>'))
+    o.prefs({ titleRow: true })
+    o.pasteBin.focus()
+    const el = requireTitleRowText(o)
+    el.focus()
+    el.textContent = 'Budget'
+    expect(savedTitle(o)).toBe('Budget')
+    expect(o.hasChanged()).toBe(true)
+    o.clearChanged()
+    return { o, el }
+  }
+
+  it('saves what is typed after a save, and marks the outline changed again', () => {
+    const { o, el } = savedMidEdit()
+    expect(document.activeElement).toBe(el)
+    expect(o.toText()).toContain('p') // nothing new to settle
+    expect(o.hasChanged()).toBe(false)
+
+    el.textContent = 'Budget 2027'
+    expect(savedTitle(o)).toBe('Budget 2027')
+    expect(o.hasChanged()).toBe(true)
+
+    o.clearChanged()
+    el.textContent = 'Budget 2028'
+    el.blur()
+    expect(o.getTitle()).toBe('Budget 2028')
+    expect(o.hasChanged()).toBe(true)
+  })
+
+  it('keeps the outline suspended after a save taken mid-edit', () => {
+    const { o, el } = savedMidEdit()
+    keydown(KEY.return)
+    expect(headlineCount(o)).toBe(2)
+    el.blur()
+    keydown(KEY.return)
+    expect(headlineCount(o)).toBe(3)
+  })
+
+  it('saves what is typed after a save into the headline it is hoisted into', () => {
+    const o = mount(opml('<outline text="p"><outline text="c"/></outline><outline text="q"/>'))
+    o.prefs({ titleRow: true })
+    o.hoist()
+    const el = requireTitleRowText(o)
+    el.focus()
+    el.textContent = 'p <b>1</b>'
+    expect(bodyTree(o.toOpml())[0].text).toBe('p <b>1</b>')
+    o.clearChanged()
+
+    el.textContent = 'p <b>2</b>'
+    expect(bodyTree(o.toOpml()).map((n) => n.text)).toEqual(['p <b>2</b>', 'q'])
+    expect(o.hasChanged()).toBe(true)
+    expect(o.getTitle()).toBe('t')
+    el.blur()
+  })
+
+  it('Esc goes back to the text before the edit, undoing what a save settled', () => {
+    const { o, el } = savedMidEdit()
+    el.textContent = 'Budget 2027'
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+
+    expect(el.textContent).toBe('Doc')
+    expect(savedTitle(o)).toBe('Doc')
+    expect(o.hasChanged()).toBe(true) // the file on disk says "Budget"
+    expect(document.activeElement).not.toBe(el)
+  })
+
+  it('going readonly after a save mid-edit keeps the title that was saved', () => {
+    const { o, el } = savedMidEdit()
+    el.textContent = 'Budget 2027'
+    o.setReadonly(true)
+    expect(el.textContent).toBe('Budget')
+    expect(savedTitle(o)).toBe('Budget')
+    expect(o.hasChanged()).toBe(false)
+  })
+
+  it('loading another document after a save mid-edit leaves the edit behind', () => {
+    const { o, el } = savedMidEdit()
+    el.textContent = 'Budget 2027'
+    const titles: string[] = []
+    o.setCallbacks({ opHeadChange: (headers) => titles.push(headers.title) })
+    o.loadOpml(opmlTitled('DOC-B', '<outline text="z"/>'))
+    expect(titles).toEqual(['DOC-B'])
+    expect(el.textContent).toBe('DOC-B')
+    expect(o.hasChanged()).toBe(false)
+  })
+
+  it('a hoist mid-edit commits the edit and shows the hoisted headline', () => {
+    const { o, el } = savedMidEdit()
+    el.textContent = 'Budget 2027'
+    o.hoist()
+    expect(o.getTitle()).toBe('Budget 2027')
+    expect(el.textContent).toBe('p')
+    expect(document.activeElement).not.toBe(el)
+
+    editTitleRow(o, 'p renamed', 'Enter')
+    o.deHoist()
+    expect(savedTitle(o)).toBe('Budget 2027')
+    expect(bodyTree(o.toOpml()).map((n) => n.text)).toEqual(['p renamed'])
+  })
+
+  it('toggling render mode mid-edit keeps a rename of the hoisted headline', () => {
+    const o = mount(opml('<outline text="p"><outline text="c"/></outline>'))
+    o.prefs({ titleRow: true })
+    o.hoist()
+    const el = requireTitleRowText(o)
+    el.focus()
+    el.textContent = 'renamed'
+    o.setRenderMode(false)
+    el.blur()
+    expect(bodyTree(o.toOpml()).map((n) => n.text)).toEqual(['renamed'])
+    expect(o.hasChanged()).toBe(true)
+  })
+
+  it('save() posts a title typed but not yet blurred out of', async () => {
+    const { o, el } = savedMidEdit()
+    el.textContent = 'Budget 2027'
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'))
+    try {
+      await o.save('id', '/save')
+      const body = fetched.mock.calls[0]?.[1]?.body as URLSearchParams
+      expect(body?.get('opml')).toContain('<title>Budget 2027</title>')
+    } finally {
+      fetched.mockRestore()
+      el.blur()
+    }
   })
 
   it('an edit started on the title lands on the title, even if a hoist intervenes', () => {
@@ -354,9 +493,6 @@ describe('title row (opt-in via prefs.titleRow)', () => {
     keydown(KEY.return)
     keydown(KEY.down)
 
-    // Counted from the DOM rather than from toOpml(), which would flush the
-    // row's open edit and with it the very claim under test (see
-    // `headlineCount` in helpers).
     expect(headlineCount(o)).toBe(before)
     expect(o.cursor.getLineText()).toBe('a')
     expect(o.isTextMode()).toBe(false)
