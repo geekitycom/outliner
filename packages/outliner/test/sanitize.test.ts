@@ -56,6 +56,9 @@ describe('rejected markup is shown as text and saved unchanged', () => {
     ['non-image data: image', '<img src="data:text/html,hi">'],
     ['SVG data: image', '<img src="data:image/svg+xml,<svg/>">'],
     ['class the outliner uses itself', '<a href="x" class="concord-node">go</a>'],
+    // On a page with no doctype, class selectors ignore case.
+    ['the same class in another case', '<a href="x" class="CONCORD-CURSOR">go</a>'],
+    ['the selection class in another case', '<a href="x" class="big Selected">go</a>'],
     // Rendering these would drop or corrupt part of what was written.
     ['repeated attribute', '<a href="one" href="two">go</a>'],
     ['double quote inside a value', `<a href="x" title='say "hi"'>go</a>`],

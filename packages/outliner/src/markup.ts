@@ -26,9 +26,10 @@ const RENDERED_TAGS = new Map<string, readonly string[]>([
 ])
 
 /** Classes the outliner finds its own elements by. A link in a document that
- *  claimed to be `concord-cursor` would become the cursor. */
+ *  claimed to be `concord-cursor` would become the cursor. Case is ignored, as
+ *  class selectors ignore it on a page with no doctype. */
 const OWN_CLASS =
-  /(^|\s)(concord|node-icon|selected|selection-toolbar|editing|dirty|paste|draggable|drop-|dropdown-menu)/
+  /(^|\s)(concord|node-icon|selected|selection-toolbar|editing|dirty|paste|draggable|drop-|dropdown-menu)/i
 
 /** Raster formats only: SVG is the one image format that is also a document
  *  able to carry script. `<img>` would not run it, but nothing here should

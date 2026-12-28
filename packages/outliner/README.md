@@ -203,7 +203,7 @@ stripped down to the allowed parts, because the outline is saved from what is on
 screen, and anything stripped would be missing from the saved file. For the same
 reason, a tag is also shown as text if rendering it would lose something, such as
 a repeated attribute or a `"` inside an attribute value. A `class` that starts with one of
-the outliner's own class names (`concord-node`, `selected`) is refused too.
+the outliner's own class names (`concord-node`, `selected`), in any case, is refused too.
 
 Clicking a link opens it only if its URL is one the table allows, in a new tab
 that has no `window.opener`. `link()` ignores any other URL, and `insertImage()`
