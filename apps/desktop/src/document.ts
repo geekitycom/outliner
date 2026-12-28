@@ -159,13 +159,6 @@ export function initDocument(instance: Outliner): void {
   // the DOM. The library's own listener was added first, so it has run by now.
   document.addEventListener('keydown', syncTitle)
 
-  // Write a title edit into the document before the library ends it. The library
-  // gives up the focus first, and if that puts the focus back on the title, it
-  // takes the typed text for the title it already had and drops it.
-  outliner.container.addEventListener('blur', (event) => {
-    if ((event.target as Element).closest('.concord-title-row')) outliner.toOpml()
-  }, true)
-
   outliner.container.addEventListener('focusin', (event) => {
     if ((event.target as Element).closest('.concord-title-row')) titleBeforeEdit = titleText()
   })
