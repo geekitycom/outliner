@@ -6,9 +6,11 @@
     "*"
   ],
   "permissions": [
-    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:window:allow-set-title",
     "core:window:allow-destroy",
-    "dialog:default"
+    "core:webview:allow-internal-toggle-devtools",
+    "dialog:allow-message"
   ]
 }

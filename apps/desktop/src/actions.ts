@@ -9,7 +9,7 @@
 // rather than shipping a menu item that draws correctly and does nothing.
 import { UP, DOWN, LEFT, RIGHT } from '@andrewshell/outliner'
 import type { Outliner } from '@andrewshell/outliner'
-import { openDocument, saveDocument, saveDocumentAs } from './document'
+import { openDocument, runSelection, saveDocument, saveDocumentAs } from './document'
 import { showShortcuts } from './shortcuts'
 import { promptFind, findAgain } from './find'
 import { MENU_ITEMS, menuEventName } from './menu'
@@ -83,7 +83,9 @@ export function createMenuActions(outliner: Outliner): Record<string, () => void
     // 'demote'/'toggle-comment'/'run-selection') are thin unconditional
     // wrappers around these exact same Outliner methods, with no text-mode
     // branching or cursor-state guard the menu path would skip -- so shadowing
-    // them changes nothing observable. That is NOT true of Edit menu's Undo/
+    // them changes nothing observable. Run selection is the exception: both
+    // routes go through runSelection() in document.ts, which asks before it
+    // runs the line. That is NOT true of Edit menu's Undo/
     // Select All (a predefined item there would invoke the webview's native
     // undo/select instead of the outliner's own), which is why those stay
     // unbound; see design note 3 in README.md.
@@ -92,7 +94,7 @@ export function createMenuActions(outliner: Outliner): Record<string, () => void
     'reorg-move-left': () => outliner.reorg(LEFT),
     'reorg-move-right': () => outliner.reorg(RIGHT),
     'reorg-toggle-comment': () => outliner.toggleComment(),
-    'reorg-run-selection': () => outliner.runSelection(),
+    'reorg-run-selection': () => void runSelection(),
     'reorg-delete-line': () => outliner.deleteLine(),
     'reorg-promote': () => outliner.promote(),
     'reorg-demote': () => outliner.demote(),

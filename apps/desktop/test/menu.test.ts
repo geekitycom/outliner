@@ -3,7 +3,7 @@ import { UP, DOWN, LEFT, RIGHT } from '@andrewshell/outliner'
 import type { Outliner } from '@andrewshell/outliner'
 import { MENU_ITEMS, menuEventName } from '../src/menu'
 import { createMenuActions, registerMenuListeners, ROUTED_IN_RUST } from '../src/actions'
-import { openDocument, saveDocument, saveDocumentAs } from '../src/document'
+import { openDocument, runSelection, saveDocument, saveDocumentAs } from '../src/document'
 import { promptFind, findAgain } from '../src/find'
 import { showShortcuts } from '../src/shortcuts'
 
@@ -28,6 +28,7 @@ import { showShortcuts } from '../src/shortcuts'
 // do, so stubbing the modules keeps these tests to that question.
 vi.mock('../src/document', () => ({
   openDocument: vi.fn(),
+  runSelection: vi.fn(),
   saveDocument: vi.fn(),
   saveDocumentAs: vi.fn(),
 }))
@@ -52,7 +53,6 @@ function stubOutliner(): Outliner & Record<string, ReturnType<typeof vi.fn>> {
     'deHoist',
     'reorg',
     'toggleComment',
-    'runSelection',
     'deleteLine',
     'promote',
     'demote',
@@ -170,7 +170,6 @@ describe('what each menu item does', () => {
     ['reorg-move-left', 'reorg', [LEFT]],
     ['reorg-move-right', 'reorg', [RIGHT]],
     ['reorg-toggle-comment', 'toggleComment', []],
-    ['reorg-run-selection', 'runSelection', []],
     ['reorg-delete-line', 'deleteLine', []],
     ['reorg-promote', 'promote', []],
     ['reorg-demote', 'demote', []],
@@ -193,6 +192,9 @@ describe('what each menu item does', () => {
     expect(saveDocument).toHaveBeenCalled()
     actions['save-as']()
     expect(saveDocumentAs).toHaveBeenCalled()
+    // Not the library's own runSelection(), which runs the line unasked.
+    actions['reorg-run-selection']()
+    expect(runSelection).toHaveBeenCalled()
   })
 
   it('routes Find and Find again to find.ts, with the outliner to search', () => {

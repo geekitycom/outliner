@@ -13,10 +13,8 @@ import type { Outliner } from '@andrewshell/outliner'
 import { EMPTY_OPML } from '@andrewshell/outliner'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { open, save, message } from '@tauri-apps/plugin-dialog'
-import { confirmDiscard } from './modal'
-
-const OPML_FILTERS = [{ name: 'OPML', extensions: ['opml', 'xml'] }]
+import { message } from '@tauri-apps/plugin-dialog'
+import { confirmDiscard, confirmRun } from './modal'
 
 // Assigned once by initDocument(); every other export assumes it has run
 // first, same precondition as calling any other method on a torn-down
@@ -61,12 +59,25 @@ export async function reportError(action: string, path: string, err: unknown): P
   })
 }
 
-// Last dirty value pushed to Rust via set_dirty, compared against on every
-// syncTitle() call so the IPC call only fires when the value actually
-// *changes* — syncTitle() runs on every keystroke (see initDocument below),
-// and Rust's quit flow only needs to know when a window's dirty state
-// flips, not a running commentary on every character typed.
+// Last title and dirty value sent to Rust. syncTitle() runs after every DOM
+// change in the outline, cursor moves included (see initDocument below), so it
+// only makes an IPC call when one of these actually differs.
+let lastSentTitle: string | null = null
 let lastSentDirty: boolean | null = null
+
+// The title row's text when it took focus or was last saved, or null while it
+// doesn't have the focus. The library marks the document changed only when it
+// writes a title edit into it, on Return, blur or a save. Until then this is
+// the one way to see that there is something to lose.
+let titleBeforeEdit: string | null = null
+
+// Saves still being written. The file isn't safe on disk until they finish, so
+// the document counts as unsaved until then.
+let writesInFlight = 0
+
+function titleText(): string {
+  return outliner.container.querySelector('.concord-title-row .concord-text')?.textContent ?? ''
+}
 
 function syncTitle(): void {
   const dirty = isDirty()
@@ -76,15 +87,18 @@ function syncTitle(): void {
   // inconsistent while eating tab width that the filename needs.
   const base = documentName()
   const title = dirty ? `• ${base}` : base
-  // setTitle() needs its own core:window:allow-set-title grant (core:default
-  // only covers read-only window commands) — if that permission ever
-  // regresses, fail loudly to devtools instead of silently, as it did
-  // before this was caught.
-  getCurrentWindow()
-    .setTitle(title)
-    .catch((err: unknown) => {
-      console.error('setTitle failed:', err)
-    })
+  if (title !== lastSentTitle) {
+    lastSentTitle = title
+    // setTitle() needs its own core:window:allow-set-title grant (core:default
+    // only covers read-only window commands) — if that permission ever
+    // regresses, fail loudly to devtools instead of silently, as it did
+    // before this was caught.
+    getCurrentWindow()
+      .setTitle(title)
+      .catch((err: unknown) => {
+        console.error('setTitle failed:', err)
+      })
+  }
 
   if (dirty !== lastSentDirty) {
     lastSentDirty = dirty
@@ -101,7 +115,14 @@ function syncTitle(): void {
 }
 
 export function isDirty(): boolean {
-  return outliner.hasChanged()
+  if (writesInFlight > 0 || outliner.hasChanged()) return true
+  return titleBeforeEdit !== null && titleText() !== titleBeforeEdit
+}
+
+/** Makes what is on screen now the state that later edits are compared with. */
+function clearDirty(): void {
+  outliner.clearChanged()
+  if (titleBeforeEdit !== null) titleBeforeEdit = titleText()
 }
 
 /**
@@ -112,35 +133,42 @@ export function initDocument(instance: Outliner): void {
   outliner = instance
 
   outliner.setCallbacks({
-    // Structural ops (promote, reorg, delete, undo, ...) mutate the DOM
-    // directly rather than through contenteditable, so they never fire an
-    // `input` event below. opKeystroke fires *before* op.ts runs the
-    // command it names, so the resync is deferred a tick with
-    // queueMicrotask — by the time it runs, the op (and its own
-    // markChanged() call, if any) has already happened.
-    opKeystroke: () => queueMicrotask(syncTitle),
+    opKeystroke: (event) => {
+      // The keyboard route to Run selection, for a Cmd-/ the menu did not
+      // take. `captured` stops the library from running the line itself.
+      if (event.keystroke === 'run-selection') {
+        event.captured = true
+        event.domEvent.preventDefault()
+        void runSelection()
+      }
+    },
+  })
 
-    // Mouse-driven expand/collapse (double-click a bullet, or a single
-    // click in readonly mode) goes through op.ts's expand()/collapse(),
-    // which fires this callback *before* the class mutation and before its
-    // own markChanged() call — same ordering as opKeystroke above, so the
-    // same queueMicrotask deferral is required (verified in op.ts, not
-    // assumed).
-    opExpand: () => queueMicrotask(syncTitle),
-    opCollapse: () => queueMicrotask(syncTitle),
+  // The library has a changed flag but no callback for it, and the callbacks
+  // it does have miss menu commands, pastes, drags and title edits. Every edit
+  // changes the DOM in here, though, whichever route it came by, so watch that.
+  // The observer runs once the code making the change has finished, by which
+  // time the library has set its flag.
+  new MutationObserver(syncTitle).observe(outliner.container, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+  })
+  // Cmd-B with nothing selected marks the document changed with no change to
+  // the DOM. The library's own listener was added first, so it has run by now.
+  document.addEventListener('keydown', syncTitle)
 
-    // Deliberately NOT wiring opReorg here: verified in events.ts that a
-    // mouse drag-reorder never calls op.reorg() at all — the `mouseup`
-    // handler splices the DOM nodes directly and calls
-    // editor.dragModeExit(), which sets the changed flag itself but fires
-    // no callback. opReorg only fires for *keyboard*-driven reorganize
-    // (Cmd-arrows, see keyboard.ts), which is already covered by
-    // opKeystroke above, so wiring it would be dead code for the mouse
-    // case this fix targets — the real fix for mouse drag is the `mouseup`
-    // listener below.
-    //
-    // Deliberately NOT wiring opHover: it fires on every mousemove over a
-    // headline, which would turn every hover into a title-bar write.
+  outliner.container.addEventListener('focusin', (event) => {
+    if ((event.target as Element).closest('.concord-title-row')) titleBeforeEdit = titleText()
+  })
+  outliner.container.addEventListener('focusout', () => {
+    // The title can still have the focus here: the library may have put it
+    // back before this event arrived, or the user switched to another app.
+    const inTitle = document.activeElement?.closest('.concord-title-row')
+    titleBeforeEdit = inTitle ? titleText() : null
+    // Leaving the title can mark the document changed with no change to the DOM.
+    syncTitle()
   })
 
   // markChanged() is only called by structural operations in op.ts — plain
@@ -160,28 +188,17 @@ export function initDocument(instance: Outliner): void {
     syncTitle()
   })
 
-  // Mouse drag-reorder sets the changed flag via editor.dragModeExit() (see
-  // the opReorg note above) but fires no callback to observe it. Catch it
-  // with our own `mouseup` listener instead: `container` is a strict
-  // ancestor of the library's `root` <ol> (outliner.ts creates `root`
-  // inside `container`), so a bubbled `mouseup` here always runs *after*
-  // the library's own root-level `mouseup` handler — including its call to
-  // dragModeExit() — which means markChanged() has already completed by
-  // the time syncTitle() below reads hasChanged(). No queueMicrotask
-  // needed. Firing on every mouseup (not just drags) is harmless: syncTitle
-  // is cheap and idempotent when nothing changed.
-  outliner.container.addEventListener('mouseup', () => syncTitle())
-
   currentPath = null
   outliner.loadOpml(EMPTY_OPML)
-  outliner.clearChanged()
+  clearDirty()
   syncTitle()
 }
 
 /**
  * Runs the unsaved-changes prompt when the document is dirty and reports
  * whether it's safe to proceed — with the Save choice actually saved first,
- * and the whole thing aborted if that save is itself cancelled or fails.
+ * and the whole thing aborted if that save is itself cancelled or fails. It
+ * asks again if the document was edited while that save was being written.
  * Used by the window's own close guard (closeTab() in main.ts, for the
  * traffic light and the predefined Close Tab menu item) and, via this
  * window's 'menu-close-window-group' listener, by Rust's Close Window
@@ -194,7 +211,7 @@ export async function confirmClose(): Promise<boolean> {
   if (!isDirty()) return true
   const choice = await confirmDiscard(documentName())
   if (choice === 'cancel') return false
-  if (choice === 'save') return saveDocument()
+  if (choice === 'save') return (await saveDocument()) && confirmClose()
   return true // discard
 }
 
@@ -225,20 +242,79 @@ export async function confirmQuit(): Promise<boolean> {
   if (!isDirty()) return true
   const choice = await confirmDiscard(documentName())
   if (choice === 'cancel') return false
-  if (choice === 'save') return saveDocument()
+  if (choice === 'save') return (await saveDocument()) && confirmQuit()
   // discard: see doc comment above for why this clears the flag itself
   // instead of leaving it to whatever closed the window in confirmClose()'s
   // case (nothing closes this window during a quit).
-  outliner.clearChanged()
+  clearDirty()
   syncTitle()
   return true
 }
 
+// True while Run selection is asking, so that a second Cmd-/ (a menu
+// accelerator still fires with a dialog open) can't stack a second prompt and
+// run the line twice.
+let confirmingRun = false
+
 /**
- * Reads `path` from disk and loads it into *this* window in place, on the
- * assumption that whatever was here before is safe to discard (callers are
- * responsible for that: either it's an untouched blank document, or this is
- * a brand-new window that never had anything else in it).
+ * Reorg > Run selection, for both the menu item and the library's own Cmd-/.
+ *
+ * The line runs as JavaScript with everything this window can do, and it may
+ * have come from a file someone else wrote, so it is always shown first.
+ */
+export async function runSelection(): Promise<void> {
+  if (confirmingRun) return
+  confirmingRun = true
+  try {
+    let shown: string
+    do {
+      shown = outliner.getLineText() ?? ''
+      if (!(await confirmRun(shown))) return
+      // Other menu commands still work while the prompt is open and can move
+      // the cursor, so what would run now may not be what was approved.
+    } while (shown !== (outliner.getLineText() ?? ''))
+    outliner.runSelection()
+  } finally {
+    confirmingRun = false
+  }
+}
+
+/**
+ * Asks Rust to show a native file dialog, and returns the chosen path or null.
+ *
+ * Rust runs the dialog, rather than this side calling the dialog plugin, so
+ * that Rust learns which paths the user chose. read_file, write_file and
+ * open_path_in_new_tab refuse any other path (see src-tauri/src/grants.rs).
+ */
+async function pickPath(
+  command: 'pick_open_path' | 'pick_save_path',
+  args?: { currentPath: string | null },
+): Promise<string | null> {
+  try {
+    return await invoke<string | null>(command, args)
+  } catch (err) {
+    await reportError('choose', 'file', err)
+    return null
+  }
+}
+
+/** Whether a file can be loaded into this window with nothing to lose. */
+function isBlank(): boolean {
+  return currentPath === null && !isDirty()
+}
+
+async function openInNewTab(path: string): Promise<void> {
+  try {
+    await invoke('open_path_in_new_tab', { path })
+  } catch (err) {
+    await reportError('open', path, err)
+  }
+}
+
+/**
+ * Reads `path` from disk and loads it into this window, which was blank when
+ * the read began. If the user has typed something since, that stays and the
+ * file goes to a new tab, as it would have if they had typed before opening.
  */
 async function loadFromDisk(path: string): Promise<void> {
   let contents: string
@@ -257,8 +333,10 @@ async function loadFromDisk(path: string): Promise<void> {
     return
   }
 
+  if (!isBlank()) return openInNewTab(path)
+
   outliner.loadOpml(doc)
-  outliner.clearChanged()
+  clearDirty()
   currentPath = path
   syncTitle()
 }
@@ -266,9 +344,11 @@ async function loadFromDisk(path: string): Promise<void> {
 /**
  * Loads `path` at window startup — main.ts calls this when it finds a
  * `?path=` query param, which is how a window created by Open (see below)
- * or by a future "open with" integration learns what to load. No
- * confirmClose() guard: the window just booted, so there's nothing in it
- * yet to discard.
+ * learns what to load. The query string is not proof of anything: Rust granted
+ * this window the path when it built it, and read_file refuses one it did not.
+ * A future "open with" integration has to record its grant the same way. No
+ * confirmClose() guard: the window just booted, and loadFromDisk() keeps
+ * anything typed before the file arrives.
  */
 export async function openPathAtBoot(path: string): Promise<void> {
   await loadFromDisk(path)
@@ -288,38 +368,46 @@ export async function openPathAtBoot(path: string): Promise<void> {
  *   not discarding this window's content, just not touching it.
  */
 export async function openDocument(): Promise<void> {
-  const selected = await open({ filters: OPML_FILTERS })
-  if (typeof selected !== 'string') return // dialog cancelled
+  const selected = await pickPath('pick_open_path')
+  if (selected === null) return // dialog cancelled
 
-  if (currentPath === null && !isDirty()) {
-    await loadFromDisk(selected)
-    return
-  }
-
-  try {
-    await invoke('open_path_in_new_tab', { path: selected })
-  } catch (err) {
-    await reportError('open', selected, err)
-  }
+  await (isBlank() ? loadFromDisk(selected) : openInNewTab(selected))
 }
 
-export async function saveDocument(): Promise<boolean> {
-  if (!currentPath) return saveDocumentAs()
-
+/**
+ * Writes the document to `path`, and reports whether that worked.
+ *
+ * The changed flag is cleared before the write rather than after it, so that
+ * it is set again by an edit made meanwhile, which isn't in the file.
+ */
+async function writeDocument(path: string): Promise<boolean> {
+  const contents = outliner.toOpml()
+  const hadChanges = outliner.hasChanged()
+  clearDirty()
+  writesInFlight++
+  syncTitle() // so that Rust agrees with isDirty() while the write runs
   try {
-    await invoke('write_file', { path: currentPath, contents: outliner.toOpml() })
+    await invoke('write_file', { path, contents })
   } catch (err) {
-    await reportError('save', currentPath, err)
+    writesInFlight--
+    if (hadChanges) outliner.markChanged()
+    syncTitle()
+    await reportError('save', path, err)
     return false
   }
-  outliner.clearChanged()
+  writesInFlight--
+  currentPath = path
   syncTitle()
   return true
 }
 
+export async function saveDocument(): Promise<boolean> {
+  return currentPath ? writeDocument(currentPath) : saveDocumentAs()
+}
+
 export async function saveDocumentAs(): Promise<boolean> {
-  const selected = await save({ defaultPath: currentPath ?? undefined, filters: OPML_FILTERS })
-  if (!selected) return false // dialog cancelled
+  const selected = await pickPath('pick_save_path', { currentPath })
+  if (selected === null) return false // dialog cancelled
 
   // Give the saved file a sensible <head><title> when it doesn't have one of
   // its own — but never overwrite a title the user set.
@@ -334,14 +422,5 @@ export async function saveDocumentAs(): Promise<boolean> {
     outliner.setTitle(basename(selected))
   }
 
-  try {
-    await invoke('write_file', { path: selected, contents: outliner.toOpml() })
-  } catch (err) {
-    await reportError('save', selected, err)
-    return false
-  }
-  currentPath = selected
-  outliner.clearChanged()
-  syncTitle()
-  return true
+  return writeDocument(selected)
 }

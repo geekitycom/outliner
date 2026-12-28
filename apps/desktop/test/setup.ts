@@ -38,6 +38,10 @@ if (typeof dialogPrototype.showModal !== 'function') {
 // (packages/outliner/test/setup.ts does the same, for the same reason.)
 window.scrollTo = () => {}
 
+// jsdom has no execCommand either. The library calls it when it puts the caret
+// in a headline, and nothing under test here reads its result.
+document.execCommand ??= () => false
+
 // Keep the shared document clean between tests.
 //
 // This matters more here than it looks. showModal() in src/modal.ts appends
