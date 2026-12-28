@@ -235,7 +235,7 @@ describe('Run selection', () => {
     await settle()
     await answer('run')
 
-    expect(called('set_dirty').pop()).toEqual({ label: 'main', dirty: true })
+    expect(called('set_dirty').pop()).toMatchObject({ label: 'main', dirty: true })
   })
 })
 
@@ -492,7 +492,8 @@ describe('a title edit that goes on after a save', () => {
 })
 
 describe("Don't Save during a quit that may still be cancelled", () => {
-  const reports = () => called('set_dirty').length
+  /** Rust stops a quit when a window that has answered reports an edit. */
+  const reports = () => called('set_dirty').filter((args) => args.edited).length
   const dontSave = async () => {
     const quitting = confirmQuit()
     await answer('discard')
@@ -556,6 +557,63 @@ describe("Don't Save during a quit that may still be cancelled", () => {
 
     expect(reports()).toBe(before + 1)
     expect(rustDirty()).toBe(true)
+  })
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['without changes', () => saveDocument()],
+    ["after Don't Save", dontSave],
+  ])('does not take a save for another edit, in a document %s', async (_name, prepare) => {
+    await prepare()
+    const before = reports()
+    const saving = saveDocument()
+    await settle()
+    expect(await saving).toBe(true)
+
+    expect(reports()).toBe(before)
+    expect(rustDirty()).toBe(false)
+  })
+
+  describe('and a save that is still being written', () => {
+    let finishWrite: (error?: string) => void
+    beforeEach(async () => {
+      await saveDocument()
+      mockIPC((cmd, args) => {
+        if (cmd !== 'write_file') return native(cmd, args as Record<string, unknown>)
+        return new Promise<void>((resolve, reject) => {
+          finishWrite = (error) => (error ? reject(new Error(error)) : resolve())
+        })
+      })
+    })
+
+    it('counts as unsaved for Rust, but not as an edit', async () => {
+      const before = reports()
+      const saving = saveDocument()
+      expect([rustDirty(), isDirty(), reports()]).toEqual([true, true, before])
+      finishWrite()
+      await saving
+      expect([rustDirty(), isDirty(), reports()]).toEqual([false, false, before])
+    })
+
+    it('reports an edit made meanwhile', async () => {
+      const before = reports()
+      const saving = saveDocument()
+      outliner.insert('three')
+      await settle()
+      expect(reports()).toBe(before + 1)
+      finishWrite()
+      await saving
+      expect(rustDirty()).toBe(true)
+    })
+
+    it('reports the changes that a failed write leaves unsaved', async () => {
+      outliner.insert('three')
+      const saving = saveDocument()
+      const before = reports()
+      finishWrite('disk full')
+      await saving
+      expect(reports()).toBe(before + 1)
+      expect(rustDirty()).toBe(true)
+    })
   })
 
   it('does not take leaving a half-typed title for another edit', async () => {

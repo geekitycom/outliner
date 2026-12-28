@@ -802,6 +802,15 @@ mod tests {
       })
     }
 
+    /// The window is destroyed, and the adapter hears of it.
+    fn gone(&mut self, label: &str) -> &mut Self {
+      self.live.retain(|l| l != label);
+      self.dirty.remove(label);
+      self.send(Input::Vanished {
+        label: label.to_string(),
+      })
+    }
+
     /// The labels prompted so far, in order — the walk, as the user saw it.
     fn prompted(&self) -> Vec<&str> {
       self
@@ -958,6 +967,74 @@ mod tests {
 
     app.send(Input::StartQuit);
     assert_eq!(app.prompted(), vec!["win-1", "win-2", "win-1"]);
+  }
+
+  /// The prompt was sent, and its window goes before it can answer.
+  #[test]
+  fn a_window_destroyed_while_asked_lets_the_quit_go_on() {
+    let mut app = App::new(&[("win-1", true), ("win-2", true)], &["win-1", "win-2"]);
+
+    app.send(Input::StartQuit);
+    app.gone("win-1");
+    assert_eq!(app.prompted(), vec!["win-1", "win-2"]);
+
+    app.gone("win-2");
+    assert!(app.exited);
+    assert_eq!(app.pending, None);
+  }
+
+  #[test]
+  fn a_tab_destroyed_while_asked_lets_the_group_close() {
+    let mut app = App::new(
+      &[("win-1", true), ("win-2", false), ("win-3", false)],
+      &["win-1", "win-2", "win-3"],
+    );
+
+    app.send(Input::StartCloseGroup {
+      group: live(&["win-1", "win-2"]),
+    });
+    app.gone("win-1");
+
+    assert_eq!(app.live, vec!["win-3".to_string()]);
+    assert_eq!(app.pending, None);
+    assert!(!app.exited);
+  }
+
+  /// Only the window being asked can hold up a flow, so another one going
+  /// changes nothing. Going on would ask the first one again.
+  #[test]
+  fn another_window_going_does_not_move_a_flow_on() {
+    for start in [
+      Input::StartQuit,
+      Input::StartCloseGroup {
+        group: live(&["win-1", "win-2"]),
+      },
+    ] {
+      let mut app = App::new(
+        &[("win-1", true), ("win-2", true), ("win-3", false)],
+        &["win-1", "win-2", "win-3"],
+      );
+      app.send(start);
+      app.gone("win-3");
+      assert_eq!(app.prompted(), vec!["win-1"]);
+      assert!(app.pending.is_some());
+    }
+  }
+
+  /// An answer that was on its way when its window went arrives after the flow
+  /// has moved on to the next one, and is not that one's answer.
+  #[test]
+  fn a_late_answer_does_not_stand_in_for_the_window_being_asked() {
+    for response in [Response::Proceed, Response::Cancel] {
+      let mut app = App::new(&[("win-1", true), ("win-2", true)], &["win-1", "win-2"]);
+      app.send(Input::StartQuit);
+      app.gone("win-1");
+      app.answer("win-1", response);
+
+      assert_eq!(app.prompted(), vec!["win-1", "win-2"]);
+      assert!(app.pending.is_some(), "win-2 has yet to answer");
+      assert!(!app.exited);
+    }
   }
 
   /// Edits elsewhere are no reason to stop: that window has yet to be asked.
