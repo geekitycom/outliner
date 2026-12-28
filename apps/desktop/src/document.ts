@@ -59,12 +59,20 @@ export async function reportError(action: string, path: string, err: unknown): P
   })
 }
 
-// Last dirty value pushed to Rust via set_dirty, compared against on every
-// syncTitle() call so the IPC call only fires when the value actually
-// *changes* — syncTitle() runs on every keystroke (see initDocument below),
-// and Rust's quit flow only needs to know when a window's dirty state
-// flips, not a running commentary on every character typed.
+// Last title and dirty value sent to Rust. syncTitle() runs after every DOM
+// change in the outline, cursor moves included (see initDocument below), so it
+// only makes an IPC call when one of these actually differs.
+let lastSentTitle: string | null = null
 let lastSentDirty: boolean | null = null
+
+// The title row's text when it took focus, or null while it doesn't have it.
+// The library marks the document changed only when a title edit is committed,
+// so until then this is the one way to see that there is something to lose.
+let titleBeforeEdit: string | null = null
+
+function titleText(): string {
+  return outliner.container.querySelector('.concord-title-row .concord-text')?.textContent ?? ''
+}
 
 function syncTitle(): void {
   const dirty = isDirty()
@@ -74,15 +82,18 @@ function syncTitle(): void {
   // inconsistent while eating tab width that the filename needs.
   const base = documentName()
   const title = dirty ? `• ${base}` : base
-  // setTitle() needs its own core:window:allow-set-title grant (core:default
-  // only covers read-only window commands) — if that permission ever
-  // regresses, fail loudly to devtools instead of silently, as it did
-  // before this was caught.
-  getCurrentWindow()
-    .setTitle(title)
-    .catch((err: unknown) => {
-      console.error('setTitle failed:', err)
-    })
+  if (title !== lastSentTitle) {
+    lastSentTitle = title
+    // setTitle() needs its own core:window:allow-set-title grant (core:default
+    // only covers read-only window commands) — if that permission ever
+    // regresses, fail loudly to devtools instead of silently, as it did
+    // before this was caught.
+    getCurrentWindow()
+      .setTitle(title)
+      .catch((err: unknown) => {
+        console.error('setTitle failed:', err)
+      })
+  }
 
   if (dirty !== lastSentDirty) {
     lastSentDirty = dirty
@@ -99,7 +110,13 @@ function syncTitle(): void {
 }
 
 export function isDirty(): boolean {
-  return outliner.hasChanged()
+  return outliner.hasChanged() || (titleBeforeEdit !== null && titleText() !== titleBeforeEdit)
+}
+
+/** Makes what is on screen now the state that later edits are compared with. */
+function clearDirty(): void {
+  outliner.clearChanged()
+  if (titleBeforeEdit !== null) titleBeforeEdit = titleText()
 }
 
 /**
@@ -110,14 +127,7 @@ export function initDocument(instance: Outliner): void {
   outliner = instance
 
   outliner.setCallbacks({
-    // Structural ops (promote, reorg, delete, undo, ...) mutate the DOM
-    // directly rather than through contenteditable, so they never fire an
-    // `input` event below. opKeystroke fires *before* op.ts runs the
-    // command it names, so the resync is deferred a tick with
-    // queueMicrotask — by the time it runs, the op (and its own
-    // markChanged() call, if any) has already happened.
     opKeystroke: (event) => {
-      queueMicrotask(syncTitle)
       // The keyboard route to Run selection, for a Cmd-/ the menu did not
       // take. `captured` stops the library from running the line itself.
       if (event.keystroke === 'run-selection') {
@@ -126,28 +136,25 @@ export function initDocument(instance: Outliner): void {
         void runSelection()
       }
     },
+  })
 
-    // Mouse-driven expand/collapse (double-click a bullet, or a single
-    // click in readonly mode) goes through op.ts's expand()/collapse(),
-    // which fires this callback *before* the class mutation and before its
-    // own markChanged() call — same ordering as opKeystroke above, so the
-    // same queueMicrotask deferral is required (verified in op.ts, not
-    // assumed).
-    opExpand: () => queueMicrotask(syncTitle),
-    opCollapse: () => queueMicrotask(syncTitle),
+  // The library has a changed flag but no callback for it, and the callbacks
+  // it does have miss menu commands, pastes, drags and title edits. Every edit
+  // changes the DOM in here, though, whichever route it came by, so watch that.
+  // The observer runs once the code making the change has finished, by which
+  // time the library has set its flag.
+  new MutationObserver(syncTitle).observe(outliner.container, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+  })
 
-    // Deliberately NOT wiring opReorg here: verified in events.ts that a
-    // mouse drag-reorder never calls op.reorg() at all — the `mouseup`
-    // handler splices the DOM nodes directly and calls
-    // editor.dragModeExit(), which sets the changed flag itself but fires
-    // no callback. opReorg only fires for *keyboard*-driven reorganize
-    // (Cmd-arrows, see keyboard.ts), which is already covered by
-    // opKeystroke above, so wiring it would be dead code for the mouse
-    // case this fix targets — the real fix for mouse drag is the `mouseup`
-    // listener below.
-    //
-    // Deliberately NOT wiring opHover: it fires on every mousemove over a
-    // headline, which would turn every hover into a title-bar write.
+  outliner.container.addEventListener('focusin', (event) => {
+    if ((event.target as Element).closest('.concord-title-row')) titleBeforeEdit = titleText()
+  })
+  outliner.container.addEventListener('focusout', () => {
+    titleBeforeEdit = null
   })
 
   // markChanged() is only called by structural operations in op.ts — plain
@@ -167,21 +174,9 @@ export function initDocument(instance: Outliner): void {
     syncTitle()
   })
 
-  // Mouse drag-reorder sets the changed flag via editor.dragModeExit() (see
-  // the opReorg note above) but fires no callback to observe it. Catch it
-  // with our own `mouseup` listener instead: `container` is a strict
-  // ancestor of the library's `root` <ol> (outliner.ts creates `root`
-  // inside `container`), so a bubbled `mouseup` here always runs *after*
-  // the library's own root-level `mouseup` handler — including its call to
-  // dragModeExit() — which means markChanged() has already completed by
-  // the time syncTitle() below reads hasChanged(). No queueMicrotask
-  // needed. Firing on every mouseup (not just drags) is harmless: syncTitle
-  // is cheap and idempotent when nothing changed.
-  outliner.container.addEventListener('mouseup', () => syncTitle())
-
   currentPath = null
   outliner.loadOpml(EMPTY_OPML)
-  outliner.clearChanged()
+  clearDirty()
   syncTitle()
 }
 
@@ -236,7 +231,7 @@ export async function confirmQuit(): Promise<boolean> {
   // discard: see doc comment above for why this clears the flag itself
   // instead of leaving it to whatever closed the window in confirmClose()'s
   // case (nothing closes this window during a quit).
-  outliner.clearChanged()
+  clearDirty()
   syncTitle()
   return true
 }
@@ -264,7 +259,6 @@ export async function runSelection(): Promise<void> {
       // the cursor, so what would run now may not be what was approved.
     } while (shown !== (outliner.getLineText() ?? ''))
     outliner.runSelection()
-    syncTitle()
   } finally {
     confirmingRun = false
   }
@@ -313,7 +307,7 @@ async function loadFromDisk(path: string): Promise<void> {
   }
 
   outliner.loadOpml(doc)
-  outliner.clearChanged()
+  clearDirty()
   currentPath = path
   syncTitle()
 }
@@ -369,7 +363,7 @@ export async function saveDocument(): Promise<boolean> {
     await reportError('save', currentPath, err)
     return false
   }
-  outliner.clearChanged()
+  clearDirty()
   syncTitle()
   return true
 }
@@ -398,7 +392,7 @@ export async function saveDocumentAs(): Promise<boolean> {
     return false
   }
   currentPath = selected
-  outliner.clearChanged()
+  clearDirty()
   syncTitle()
   return true
 }

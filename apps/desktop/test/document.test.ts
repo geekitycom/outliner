@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createOutliner, UP } from '@andrewshell/outliner'
 import type { Outliner } from '@andrewshell/outliner'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
@@ -70,13 +70,14 @@ beforeEach(() => {
   initDocument(outliner)
 })
 
-afterEach(() => {
+afterEach(async () => {
   // An outline keeps the caret until something else takes it, even once it is
   // off the page. Without this, Cmd-/ in the next test would go to this one's.
   const field = document.createElement('input')
   document.body.appendChild(field)
   field.focus()
   field.blur()
+  await settle() // that changed the outline, which is reported a moment later
   clearMocks()
 })
 
@@ -278,7 +279,14 @@ describe('telling Rust about unsaved changes', () => {
   })
 
   it('after bold from code that sends no input event', async () => {
+    // jsdom's execCommand does nothing, so do what a browser's would.
+    const execCommand = vi.spyOn(document, 'execCommand').mockImplementation((command) => {
+      const text = outliner.root.querySelector('.concord-cursor > .concord-wrapper .concord-text')!
+      if (command === 'bold') text.innerHTML = '<b>m</b>'
+      return true
+    })
     outliner.bold()
+    execCommand.mockRestore()
     await settle()
 
     expect(rustDirty()).toBe(true)

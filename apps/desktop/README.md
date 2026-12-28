@@ -447,11 +447,12 @@ Rust needs to know, before Quit prompts anyone, which of the open windows have u
 no way to reach into a webview's JS state on demand. So it's pushed instead of pulled: `set_dirty`
 (an app-defined command, like `read_file`/`write_file` in design note 6 — no capability grant
 needed) writes into a `Mutex<HashMap<String, bool>>` keyed by window label, managed as Tauri
-state. `syncTitle()` in `src/document.ts` is the single call site — it already runs on every
-change that could flip dirty state (typing, structural ops, mouse-driven expand/collapse/reorder,
-save, load; see its own doc comments for why each of those triggers it) — and it only calls
-`set_dirty` when the value actually *changes* from what was last sent, not on every keystroke, so
-this isn't an IPC round trip per character typed.
+state. `syncTitle()` in `src/document.ts` is the single call site. The library has no callback for
+its changed flag, so a `MutationObserver` on the outliner's container runs `syncTitle()` after any
+DOM change. That covers menu commands, typing, paste, drag and title edits without each one having
+to remember to report itself. Save, load and Don't Save clear the flag without necessarily touching
+the DOM, so they call it directly. It only calls `set_dirty` when the value differs from what was
+last sent, so this isn't an IPC round trip per character typed or cursor move.
 
 The map entry **must** be removed when a window is destroyed, and this has to happen in Rust
 (`on_window_event`'s `WindowEvent::Destroyed` case in `run()`), not in the frontend: a destroyed
