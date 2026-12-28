@@ -76,7 +76,14 @@ export function attributesOf(el: Element | null | undefined): OpmlAttributes {
 /** The nodes as XML that stands on its own, with the namespaces it needs. */
 function toXml(nodes: Iterable<Node>): string {
   const serializer = new XMLSerializer()
-  return Array.from(nodes, (node) => serializer.serializeToString(node)).join('')
+  // A bare \r is read back as \n.
+  const write = (node: Node) => serializer.serializeToString(node).replace(/\r/g, '&#13;')
+  return Array.from(nodes, (node) => {
+    const xml = write(node)
+    if (node.nodeType !== Node.ELEMENT_NODE) return xml
+    // Reading it back moves the namespaces to the front, where they will stay.
+    return write(new DOMParser().parseFromString(xml, 'application/xml').documentElement)
+  }).join('')
 }
 
 /** What `el` holds, for `<head>`. */
