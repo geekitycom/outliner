@@ -41,6 +41,22 @@ describe('OPML round-trip', () => {
     expect(bodyTree(o.toOpml())[0].text).toBe('a & b <tag> "q"')
   })
 
+  it('redraw shows the icons that loading does', () => {
+    const o = mount(
+      opml(
+        '<outline text="a" type="rss"/><outline text="b" type="rss" icon="rss"/>' +
+          '<outline text="c" type="rss" icon="laptop"/><outline text="d" type="other"/>',
+      ),
+    )
+    const icons = () => Array.from(o.root.querySelectorAll('.node-icon'), (i) => i.getAttribute('data-icon'))
+    o.prefs({ typeIcons: { rss: 'calendar' } })
+    o.loadOpml(o.toOpml())
+    const loaded = icons()
+    expect(loaded).toEqual(['calendar', 'calendar', 'laptop', 'caret-right'])
+    o.redraw()
+    expect(icons()).toEqual(loaded)
+  })
+
   it('redraw is a no-op on structure (regression for empty-body bug)', () => {
     const doc = opml('<outline text="a"><outline text="b"/></outline>')
     const o = mount(doc)

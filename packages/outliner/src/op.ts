@@ -1383,36 +1383,15 @@ export class Op {
 
   // --- redraw & misc --------------------------------------------------------
 
-  /** Rebuild every headline, keeping the hoists, the cursor, the caret and an open
-   *  title-row edit on the headlines they were on. */
+  /** Draw every headline again, in the elements it has, so that hoists, the cursor,
+   *  the caret, an open title-row edit and undo all stay as they are. */
   redraw(): void {
-    const before = this.documentNodes()
+    this.o.flushTitleRow()
     const cursor = this.getCursor()
-    const textMode = this.inTextMode()
-    const selection = cursor && this.o.editor.savedSelection(cursor)
-    const hoisted = this.hoistStack.map((frame) => frame.node)
-    // Through toOpml(), which settles a title-row edit: the headline it may be
-    // renaming is about to be replaced.
-    const xml = this.o.toOpml()
-    const wasChanged = this.changed()
-    this.xmlToOutline(xml)
-    const after = this.documentNodes()
-    this.sameHeadlines(before, after)
-    const rebuilt = (node: HTMLLIElement): HTMLLIElement | undefined => after[before.indexOf(node)]
-    // OPML does not say what is expanded inside a collapsed headline, which may be
-    // the one the view is hoisted into.
-    after.forEach((node, i) => {
-      node.classList.toggle('collapsed', before[i].classList.contains('collapsed'))
-    })
-    for (const node of hoisted) this.hoistStack.push(this.applyHoist(rebuilt(node)!))
-    this.o.retargetTitleRow(rebuilt)
-    const at = (cursor && rebuilt(cursor)) ?? childNodes(this.root)[0]
-    if (at) this.setCursor(at)
-    if (textMode && at) {
-      this.setTextMode(true)
-      if (selection) this.o.editor.selectSaved(at, selection)
-    }
-    if (wasChanged) this.markChanged()
+    const selection = cursor && this.inTextMode() ? this.o.editor.savedSelection(cursor) : null
+    for (const node of this.documentNodes()) this.o.editor.redraw(node)
+    if (cursor && selection) this.o.editor.selectSaved(cursor, selection)
+    this.o.refreshTitleRow()
   }
 
   runSelection(): void {

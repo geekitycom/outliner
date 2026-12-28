@@ -1,6 +1,7 @@
 // DOM construction, OPML serialization, selection and drag mechanics.
 // Ported from Concord's ConcordEditor.
 import type { Outliner } from './outliner'
+import type { OpmlAttributes } from './types'
 import { escapeXml } from './util'
 import { declarationsIn, namespacesUsedBy, startTag, type Namespaces } from './namespaces'
 import { extrasIn, withExtras } from './xml'
@@ -307,22 +308,7 @@ export class Editor {
     const wrapper = document.createElement('div')
     wrapper.className = 'concord-wrapper type-icon'
 
-    const nodeIcon = attributes['icon'] || attributes['type']
-    let iconName = 'caret-right'
-    const prefs = this.o.prefs()
-    if (nodeIcon) {
-      if (
-        nodeIcon === node.getAttribute('opml-type') &&
-        prefs.typeIcons &&
-        prefs.typeIcons[nodeIcon]
-      ) {
-        iconName = prefs.typeIcons[nodeIcon]
-      } else if (nodeIcon === attributes['icon']) {
-        iconName = nodeIcon
-      }
-    }
-    wrapper.insertAdjacentHTML('afterbegin', iconHtml(iconName))
-
+    wrapper.insertAdjacentHTML('afterbegin', iconHtml(this.iconFor(attributes)))
     if (attributes['isComment'] === 'true') node.classList.add('concord-comment')
 
     const text = document.createElement('div')
@@ -351,6 +337,21 @@ export class Editor {
     node.appendChild(wrapper)
     node.appendChild(children)
     return node
+  }
+
+  /** Show a headline's text and attributes again, for a change of render mode or
+   *  of `prefs.typeIcons`. */
+  redraw(node: HTMLLIElement): void {
+    const text = textOf(node)
+    if (text) text.innerHTML = this.escape(this.lineText(node))
+    const attributes = getNodeAttributes(node)
+    this.setNodeIcon(node, this.iconFor(attributes))
+    node.classList.toggle('concord-comment', attributes['isComment'] === 'true')
+  }
+
+  private iconFor({ icon, type }: OpmlAttributes): string {
+    const forType = type && this.o.prefs().typeIcons?.[type]
+    return (icon === type ? forType : null) || icon || forType || 'caret-right'
   }
 
   // --- context menu ---------------------------------------------------------
