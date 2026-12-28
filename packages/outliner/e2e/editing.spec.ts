@@ -138,6 +138,74 @@ test.describe('editing (global build)', () => {
     expect((await structure(page)).top).toEqual(['abc'])
   })
 
+  /** Put the caret after "he" in the one headline, "hello", typed there. */
+  async function caretInHello(page: Page) {
+    await page.goto('/e2e/fixtures/demo.html')
+    await page.locator('.concord-text').first().click()
+    await page.keyboard.press('Backspace')
+    await page.keyboard.type('hello')
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft')
+  }
+
+  for (const [edit, press, after] of [
+    ['a split', ['ControlOrMeta+Enter'], 'heZllo'],
+    ['a new headline', ['Enter'], 'heZllo'],
+    ['bold', ['Shift+ArrowRight', 'ControlOrMeta+b'], 'heZlo'], // over the selected "l"
+    ['a cut', ['Shift+ArrowRight', 'ControlOrMeta+x'], 'heZlo'],
+  ] as const) {
+    test(`typing goes on where the caret was after undoing ${edit}`, async ({ page }) => {
+      await caretInHello(page)
+      for (const key of press) await page.keyboard.press(key)
+      await page.keyboard.press('ControlOrMeta+z')
+      expect((await structure(page)).top).toEqual(['hello'])
+      await page.keyboard.type('Z')
+      expect((await structure(page)).top).toEqual([after])
+    })
+  }
+
+  test('typing over a selected headline works after undoing a delete', async ({ page }) => {
+    await selectHeadline(page)
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('ControlOrMeta+z')
+    expect((await structure(page)).top).toEqual(['a'])
+    await page.keyboard.type('new')
+    expect((await structure(page)).top).toEqual(['new'])
+  })
+
+  test('a key that deletes nothing leaves the last undo and the changed flag alone', async ({ page }) => {
+    await page.goto('/e2e/fixtures/demo.html')
+    type W = { outliner: { clearChanged(): void; hasChanged(): boolean } }
+    const changed = () => page.evaluate(() => (window as unknown as W).outliner.hasChanged())
+    await page.locator('.concord-text').first().click()
+    await page.keyboard.press('ControlOrMeta+Enter') // "a" and an empty headline
+    await page.evaluate(() => (window as unknown as W).outliner.clearChanged())
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('ArrowUp')
+    expect(await changed()).toBe(false)
+    await page.keyboard.press('ControlOrMeta+z')
+    expect((await structure(page)).top).toEqual(['a'])
+  })
+
+  test('pasting after undoing a paste pastes in one place', async ({ page }) => {
+    await page.goto('/e2e/fixtures/demo.html')
+    await page.locator('.concord-text').first().click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.press('ControlOrMeta+c')
+    const paste = async () => {
+      await page.keyboard.press('ControlOrMeta+v')
+      await page.waitForTimeout(50) // the outliner reads the paste a moment later
+    }
+    await page.keyboard.press('End')
+    await paste()
+    expect((await structure(page)).top).toEqual(['aa'])
+    await page.keyboard.press('ControlOrMeta+z')
+    expect((await structure(page)).top).toEqual(['a'])
+    await page.keyboard.press('Enter')
+    await paste()
+    expect((await structure(page)).top).toEqual(['a', 'a'])
+  })
+
   test('readonly blocks editing but keeps the text', async ({ page }) => {
     await page.goto('/e2e/fixtures/demo.html')
     await page.evaluate(() =>
