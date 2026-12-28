@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1](https://github.com/geekitycom/outliner/compare/v0.2.0...v0.2.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **desktop:** keep work safe when opening other files or cancelling a quit ([#12](https://github.com/geekitycom/outliner/issues/12)) ([1a18b35](https://github.com/geekitycom/outliner/commit/1a18b353515d933a16fb9202f93dce118deb8d64))
+* **outliner:** render only allowlisted markup in headlines ([#8](https://github.com/geekitycom/outliner/issues/8)) ([a461ab3](https://github.com/geekitycom/outliner/commit/a461ab3aaa41adc946590a4ed6028c7e2c067253))
+* **outliner:** stop losing text and file contents ([#11](https://github.com/geekitycom/outliner/issues/11)) ([0d7e728](https://github.com/geekitycom/outliner/commit/0d7e728122d0e52905bdc5f184ca2186e19d7997))
+
 ## [0.2.0](https://github.com/geekitycom/outliner/compare/v0.1.0...v0.2.0) (2026-08-12)
 
 
