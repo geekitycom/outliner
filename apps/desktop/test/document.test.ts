@@ -50,6 +50,13 @@ const typeTitle = (text: string) => {
 const press = (key: string) =>
   titleField().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
 
+/** Presses Cmd and the key with this code, which jsdom would leave at 0. */
+const pressCmd = (which: number) => {
+  const event = new KeyboardEvent('keydown', { metaKey: true, bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'which', { value: which })
+  document.dispatchEvent(event)
+}
+
 function native(cmd: string, args: Record<string, unknown>): unknown {
   calls.push({ cmd, args })
   switch (cmd) {
@@ -137,13 +144,6 @@ describe('choosing files through native dialogs', () => {
 
 describe('Run selection', () => {
   const ran = () => (globalThis as Record<string, unknown>).ran
-  const pressKey = () => {
-    const event = new KeyboardEvent('keydown', { metaKey: true, bubbles: true, cancelable: true })
-    // The library reads `which`, which jsdom leaves at 0. 191 is the slash key.
-    Object.defineProperty(event, 'which', { value: 191 })
-    document.dispatchEvent(event)
-  }
-
   beforeEach(() => {
     delete (globalThis as Record<string, unknown>).ran
     outliner.setLineText('globalThis.ran = (globalThis.ran ?? 0) + 1')
@@ -151,7 +151,7 @@ describe('Run selection', () => {
 
   const entryPoints: [string, () => void][] = [
     ['the menu item', () => createMenuActions(outliner)['reorg-run-selection']()],
-    ['Cmd-/', pressKey],
+    ['Cmd-/', () => pressCmd(191)],
   ]
 
   it.each(entryPoints)('%s shows the line and runs nothing until confirmed', async (_name, start) => {
@@ -295,6 +295,15 @@ describe('telling Rust about unsaved changes', () => {
     expect(rustDirty()).toBe(true)
   })
 
+  it('after Cmd-B with nothing selected, which changes no text', async () => {
+    outliner.setTextMode(true)
+    await settle()
+    pressCmd(66)
+    await settle()
+
+    expect(rustDirty()).toBe(outliner.hasChanged())
+  })
+
   it('after a drag released outside the outline', async () => {
     const wrapper = outliner.root.querySelector('.concord-cursor > .concord-wrapper')!
     wrapper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
@@ -325,6 +334,22 @@ describe('telling Rust about unsaved changes', () => {
 
     expect(outliner.getTitle()).toBe('T')
     expect(rustDirty()).toBe(false)
+  })
+
+  it('when a title edit is left while the library puts the focus back on it', async () => {
+    // Happens after typing in a headline, Esc in the title, and clicking the
+    // title again: the library restores a selection it saved there. In a
+    // browser that also moves the focus, which jsdom has to be told to do.
+    outliner.setTextMode(true)
+    outliner.clearChanged()
+    typeTitle('New title')
+    outliner.root.addEventListener('focusin', () => titleField().focus(), { once: true })
+    titleField().blur()
+    await settle()
+
+    expect(rustDirty()).toBe(true)
+    await saveDocument()
+    expect(files['/docs/a.opml']).toContain('<title>New title</title>')
   })
 
   it('asks before closing on a title edit that is still being typed', async () => {

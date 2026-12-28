@@ -65,9 +65,10 @@ export async function reportError(action: string, path: string, err: unknown): P
 let lastSentTitle: string | null = null
 let lastSentDirty: boolean | null = null
 
-// The title row's text when it took focus, or null while it doesn't have it.
-// The library marks the document changed only when a title edit is committed,
-// so until then this is the one way to see that there is something to lose.
+// The title row's text when it took focus or was last saved, or null while it
+// doesn't have the focus. The library marks the document changed only when it
+// writes a title edit into it, on Return, blur or a save. Until then this is
+// the one way to see that there is something to lose.
 let titleBeforeEdit: string | null = null
 
 // Saves still being written. The file isn't safe on disk until they finish, so
@@ -154,12 +155,24 @@ export function initDocument(instance: Outliner): void {
     characterData: true,
     attributes: true,
   })
+  // Cmd-B with nothing selected marks the document changed with no change to
+  // the DOM. The library's own listener was added first, so it has run by now.
+  document.addEventListener('keydown', syncTitle)
+
+  // Write a title edit into the document before the library ends it. The library
+  // gives up the focus first, and if that puts the focus back on the title, it
+  // takes the typed text for the title it already had and drops it.
+  outliner.container.addEventListener('blur', (event) => {
+    if ((event.target as Element).closest('.concord-title-row')) outliner.toOpml()
+  }, true)
 
   outliner.container.addEventListener('focusin', (event) => {
     if ((event.target as Element).closest('.concord-title-row')) titleBeforeEdit = titleText()
   })
   outliner.container.addEventListener('focusout', () => {
     titleBeforeEdit = null
+    // Leaving the title can mark the document changed with no change to the DOM.
+    syncTitle()
   })
 
   // markChanged() is only called by structural operations in op.ts — plain
@@ -289,11 +302,23 @@ async function pickPath(
   }
 }
 
+/** Whether a file can be loaded into this window with nothing to lose. */
+function isBlank(): boolean {
+  return currentPath === null && !isDirty()
+}
+
+async function openInNewTab(path: string): Promise<void> {
+  try {
+    await invoke('open_path_in_new_tab', { path })
+  } catch (err) {
+    await reportError('open', path, err)
+  }
+}
+
 /**
- * Reads `path` from disk and loads it into *this* window in place, on the
- * assumption that whatever was here before is safe to discard (callers are
- * responsible for that: either it's an untouched blank document, or this is
- * a brand-new window that never had anything else in it).
+ * Reads `path` from disk and loads it into this window, which was blank when
+ * the read began. If the user has typed something since, that stays and the
+ * file goes to a new tab, as it would have if they had typed before opening.
  */
 async function loadFromDisk(path: string): Promise<void> {
   let contents: string
@@ -312,6 +337,8 @@ async function loadFromDisk(path: string): Promise<void> {
     return
   }
 
+  if (!isBlank()) return openInNewTab(path)
+
   outliner.loadOpml(doc)
   clearDirty()
   currentPath = path
@@ -324,8 +351,8 @@ async function loadFromDisk(path: string): Promise<void> {
  * learns what to load. The query string is not proof of anything: Rust granted
  * this window the path when it built it, and read_file refuses one it did not.
  * A future "open with" integration has to record its grant the same way. No
- * confirmClose() guard: the window just booted, so there's nothing in it
- * yet to discard.
+ * confirmClose() guard: the window just booted, and loadFromDisk() keeps
+ * anything typed before the file arrives.
  */
 export async function openPathAtBoot(path: string): Promise<void> {
   await loadFromDisk(path)
@@ -348,16 +375,7 @@ export async function openDocument(): Promise<void> {
   const selected = await pickPath('pick_open_path')
   if (selected === null) return // dialog cancelled
 
-  if (currentPath === null && !isDirty()) {
-    await loadFromDisk(selected)
-    return
-  }
-
-  try {
-    await invoke('open_path_in_new_tab', { path: selected })
-  } catch (err) {
-    await reportError('open', selected, err)
-  }
+  await (isBlank() ? loadFromDisk(selected) : openInNewTab(selected))
 }
 
 /**
