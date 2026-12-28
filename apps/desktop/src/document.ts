@@ -70,6 +70,10 @@ let lastSentDirty: boolean | null = null
 // so until then this is the one way to see that there is something to lose.
 let titleBeforeEdit: string | null = null
 
+// Saves still being written. The file isn't safe on disk until they finish, so
+// the document counts as unsaved until then.
+let writesInFlight = 0
+
 function titleText(): string {
   return outliner.container.querySelector('.concord-title-row .concord-text')?.textContent ?? ''
 }
@@ -110,7 +114,8 @@ function syncTitle(): void {
 }
 
 export function isDirty(): boolean {
-  return outliner.hasChanged() || (titleBeforeEdit !== null && titleText() !== titleBeforeEdit)
+  if (writesInFlight > 0 || outliner.hasChanged()) return true
+  return titleBeforeEdit !== null && titleText() !== titleBeforeEdit
 }
 
 /** Makes what is on screen now the state that later edits are compared with. */
@@ -183,7 +188,8 @@ export function initDocument(instance: Outliner): void {
 /**
  * Runs the unsaved-changes prompt when the document is dirty and reports
  * whether it's safe to proceed — with the Save choice actually saved first,
- * and the whole thing aborted if that save is itself cancelled or fails.
+ * and the whole thing aborted if that save is itself cancelled or fails. It
+ * asks again if the document was edited while that save was being written.
  * Used by the window's own close guard (closeTab() in main.ts, for the
  * traffic light and the predefined Close Tab menu item) and, via this
  * window's 'menu-close-window-group' listener, by Rust's Close Window
@@ -196,7 +202,7 @@ export async function confirmClose(): Promise<boolean> {
   if (!isDirty()) return true
   const choice = await confirmDiscard(documentName())
   if (choice === 'cancel') return false
-  if (choice === 'save') return saveDocument()
+  if (choice === 'save') return (await saveDocument()) && confirmClose()
   return true // discard
 }
 
@@ -227,7 +233,7 @@ export async function confirmQuit(): Promise<boolean> {
   if (!isDirty()) return true
   const choice = await confirmDiscard(documentName())
   if (choice === 'cancel') return false
-  if (choice === 'save') return saveDocument()
+  if (choice === 'save') return (await saveDocument()) && confirmQuit()
   // discard: see doc comment above for why this clears the flag itself
   // instead of leaving it to whatever closed the window in confirmClose()'s
   // case (nothing closes this window during a quit).
@@ -354,18 +360,34 @@ export async function openDocument(): Promise<void> {
   }
 }
 
-export async function saveDocument(): Promise<boolean> {
-  if (!currentPath) return saveDocumentAs()
-
+/**
+ * Writes the document to `path`, and reports whether that worked.
+ *
+ * The changed flag is cleared before the write rather than after it, so that
+ * it is set again by an edit made meanwhile, which isn't in the file.
+ */
+async function writeDocument(path: string): Promise<boolean> {
+  const contents = outliner.toOpml()
+  const hadChanges = outliner.hasChanged()
+  clearDirty()
+  writesInFlight++
   try {
-    await invoke('write_file', { path: currentPath, contents: outliner.toOpml() })
+    await invoke('write_file', { path, contents })
   } catch (err) {
-    await reportError('save', currentPath, err)
+    writesInFlight--
+    if (hadChanges) outliner.markChanged()
+    syncTitle()
+    await reportError('save', path, err)
     return false
   }
-  clearDirty()
+  writesInFlight--
+  currentPath = path
   syncTitle()
   return true
+}
+
+export async function saveDocument(): Promise<boolean> {
+  return currentPath ? writeDocument(currentPath) : saveDocumentAs()
 }
 
 export async function saveDocumentAs(): Promise<boolean> {
@@ -385,14 +407,5 @@ export async function saveDocumentAs(): Promise<boolean> {
     outliner.setTitle(basename(selected))
   }
 
-  try {
-    await invoke('write_file', { path: selected, contents: outliner.toOpml() })
-  } catch (err) {
-    await reportError('save', selected, err)
-    return false
-  }
-  currentPath = selected
-  clearDirty()
-  syncTitle()
-  return true
+  return writeDocument(selected)
 }

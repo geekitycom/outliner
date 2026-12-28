@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createOutliner, UP } from '@andrewshell/outliner'
+import { createOutliner } from '@andrewshell/outliner'
 import type { Outliner } from '@andrewshell/outliner'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { createMenuActions } from '../src/actions'
@@ -51,6 +51,7 @@ function native(cmd: string, args: Record<string, unknown>): unknown {
       return null
     case 'open_path_in_new_tab':
     case 'set_dirty':
+    case 'plugin:dialog|message':
     case 'plugin:window|set_title':
       return null
     default:
@@ -397,9 +398,17 @@ describe('an edit made while a save is being written', () => {
     expect(await closing).toBe(false)
   })
 
+  it('leaves the document unsaved when the write fails', async () => {
+    const saving = saveDocument()
+    finishWrite('disk full')
+    await saving
+
+    expect(rustDirty()).toBe(true)
+  })
+
   it('counts as unsaved until the write is done', async () => {
     const saving = saveDocument()
-    outliner.go(UP)
+    outliner.root.classList.toggle('any-change') // has the state reported mid-write
     await settle()
     expect(rustDirty()).toBe(true)
 
