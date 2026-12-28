@@ -135,11 +135,64 @@ export function confirmDiscard(documentName: string): Promise<DiscardChoice> {
   })
 }
 
+// Characters that show nothing, look like a plain space, or change how the text
+// around them is drawn: controls, formatting and bidi characters, unassigned
+// code points, every space but U+0020, and the blank Braille pattern. Combining
+// marks count from three in a row, since a tall pile draws over its neighbors.
+const INVISIBLE = '\\p{C}\\p{DI}\\p{Zl}\\p{Zp}\\u2800\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000'
+const HIDDEN_RUN = new RegExp(`[ ${INVISIBLE}]+|\\p{M}{3,}`, 'gu')
+const LONGEST_RUN_SHOWN = 8
+// These end a // comment, so what follows one has to look like a new line.
+const LINE_END = /[\n\r\u2028\u2029]/
+
+function escapeInvisible(char: string): string {
+  if (char === '\n') return '\\n'
+  if (char === '\r') return '\\r'
+  if (char === '\t') return '\\t'
+  return `\\u{${char.codePointAt(0)!.toString(16)}}`
+}
+
+/**
+ * Fills `target` with `code`, with nothing in it left invisible: characters
+ * that cannot be seen become escapes, and long runs of them become a count, so
+ * padding cannot push the rest of the line out of sight. Both are <mark>
+ * elements, which tells them from the same text in the code itself.
+ */
+function showCode(target: HTMLElement, code: string): void {
+  const mark = (text: string) => {
+    const el = document.createElement('mark')
+    el.textContent = text
+    target.append(el)
+  }
+  let end = 0
+  for (const match of code.matchAll(HIDDEN_RUN)) {
+    const [run] = match
+    const chars = [...run]
+    target.append(code.slice(end, match.index))
+    end = match.index + run.length
+    if (chars.length > LONGEST_RUN_SHOWN) {
+      mark(`${chars.length.toLocaleString('en-US')} hidden characters`)
+      if (LINE_END.test(run)) target.append('\n')
+      continue
+    }
+    for (const char of chars) {
+      if (char === ' ') {
+        target.append(char)
+        continue
+      }
+      mark(escapeInvisible(char))
+      if (LINE_END.test(char)) target.append('\n')
+    }
+  }
+  target.append(code.slice(end))
+}
+
 /**
  * Shows the line Run selection is about to evaluate and asks whether to.
  *
  * Cancel comes first and takes the focus, so Return or Space pressed out of
- * habit does not run anything.
+ * habit does not run anything. Run stays off until the end of the code has been
+ * in view.
  */
 export function confirmRun(code: string): Promise<boolean> {
   const form = document.createElement('form')
@@ -151,9 +204,17 @@ export function confirmRun(code: string): Promise<boolean> {
   form.appendChild(heading)
 
   const line = document.createElement('pre')
-  // textContent: the line is outside data, shown exactly as it would be run.
-  line.textContent = code
+  line.setAttribute('role', 'region')
+  line.setAttribute('aria-label', 'Code to run')
+  line.tabIndex = 0 // so that the arrow keys can scroll it
+  showCode(line, code)
   form.appendChild(line)
+
+  const more = document.createElement('p')
+  more.id = 'confirm-run-more'
+  more.className = 'confirm-run-more'
+  more.textContent = 'There is more code than fits here. Scroll to the end of it to turn on Run.'
+  form.appendChild(more)
 
   const detail = document.createElement('p')
   detail.textContent =
@@ -169,14 +230,33 @@ export function confirmRun(code: string): Promise<boolean> {
   cancel.value = 'cancel'
   cancel.textContent = 'Cancel'
   cancel.autofocus = true
+  // An explicit tabindex, here and on Run: without one, WebKit leaves buttons
+  // out of the Tab order unless a macOS setting is on.
+  cancel.tabIndex = 0
   buttons.appendChild(cancel)
 
   const run = document.createElement('button')
   run.type = 'submit'
   run.value = 'run'
   run.textContent = 'Run'
+  run.tabIndex = 0
+  run.disabled = true
+  run.setAttribute('aria-describedby', more.id)
   buttons.appendChild(run)
 
+  const allowRunOnceSeen = () => {
+    if (line.scrollTop + line.clientHeight < line.scrollHeight - 1) return
+    run.disabled = false
+    more.remove()
+  }
+  line.addEventListener('scroll', allowRunOnceSeen)
+  window.addEventListener('resize', allowRunOnceSeen)
+
+  const closed = showModal(form)
+  allowRunOnceSeen() // now that it is on the page and has a size
   // Esc leaves returnValue empty, so it cancels too.
-  return showModal(form).then((value) => value === 'run')
+  return closed.then((value) => {
+    window.removeEventListener('resize', allowRunOnceSeen)
+    return value === 'run'
+  })
 }

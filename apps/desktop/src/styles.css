@@ -163,8 +163,23 @@ body {
   padding: 6px 14px;
 }
 
-/* Run selection prompt (modal.ts). The line scrolls rather than pushing the
-   buttons off screen, and wraps so none of it is hidden to the right. */
+/* Run selection prompt (modal.ts). The code is the part that shrinks and
+   scrolls, so in a small window the dialog itself never does. */
+.app-modal:has(.confirm-run) {
+  box-sizing: border-box;
+  max-height: 90vh;
+}
+
+.app-modal[open]:has(.confirm-run) {
+  display: flex;
+}
+
+.confirm-run {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .confirm-run h2 {
   margin: 0 0 12px;
   font-size: 15px;
@@ -173,19 +188,46 @@ body {
 .confirm-run pre {
   margin: 0 0 12px;
   padding: 8px 10px;
+  min-height: 3em;
   max-height: 40vh;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* Draw the characters in the order they run in. Otherwise Hebrew or Arabic
+     letters rearrange the code around them. */
+  direction: ltr;
+  unicode-bidi: bidi-override;
   background: #f4f2ef;
   border-radius: 4px;
   font-size: 13px;
+}
+
+/* Setting a width keeps the scrollbar on show while there is more to see.
+   macOS otherwise hides it until something scrolls. */
+.confirm-run pre::-webkit-scrollbar {
+  width: 8px;
+}
+
+.confirm-run pre::-webkit-scrollbar-thumb {
+  background: #a19c96;
+  border-radius: 4px;
+}
+
+.confirm-run mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: #ffe08a;
+  color: #5c3d00;
 }
 
 .confirm-run p {
   margin: 0 0 16px;
   font-size: 13px;
   line-height: 1.4;
+}
+
+.confirm-run .confirm-run-more {
+  font-weight: 600;
 }
 
 .confirm-run-buttons {

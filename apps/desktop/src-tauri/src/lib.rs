@@ -434,7 +434,10 @@ fn create_document_window(
   };
   let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
     .title("GeekityFlow")
-    .inner_size(900.0, 700.0);
+    .inner_size(900.0, 700.0)
+    // As in tauri.conf.json. The Run selection prompt shows all its parts, the
+    // code included, down to this size.
+    .min_inner_size(400.0, 300.0);
 
   // DO NOT fold this back into the chain above. `tabbing_identifier` is
   // `#[cfg(target_os = "macos")]` in the tauri crate — native window tabs

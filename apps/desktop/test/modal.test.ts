@@ -27,13 +27,14 @@ describe('what the Run selection prompt shows', () => {
     ['spaces', ' ', 20000],
     ['tabs', '\t', 100],
     ['zero-width spaces', '\u200b', 100],
+    ['combining marks', '\u0336', 100],
     ['a mixture', ' \u00a0\n\u202e', 500],
   ])('replaces padding made of %s with a count', (_name, padding, times) => {
     const length = (padding.length * times).toLocaleString('en-US')
 
     const text = display(`1+1${padding.repeat(times)};evil()`)
 
-    expect(text).toContain(`${length} blank characters`)
+    expect(text).toContain(`${length} hidden characters`)
     expect(text).toContain(';evil()')
     expect(text!.length).toBeLessThan(80)
   })
@@ -50,7 +51,7 @@ describe('what the Run selection prompt shows', () => {
   it('starts a new line after padding that would end a // comment', () => {
     const text = display(`// safe${' '.repeat(50)}\u2028${' '.repeat(50)}evil()`)
 
-    expect(text).toMatch(/^\/\/ safe.*101 blank characters.*\nevil\(\)$/)
+    expect(text).toMatch(/^\/\/ safe.*101 hidden characters.*\nevil\(\)$/)
   })
 
   it.each([
@@ -109,6 +110,15 @@ describe('when the code does not fit in the Run selection prompt', () => {
     expect(button('Run').disabled).toBe(false)
 
     scrollTo(0) // having seen it is enough
+    expect(button('Run').disabled).toBe(false)
+  })
+
+  it('lets Run be used once the window is made big enough', () => {
+    layout(500, 100)
+    void confirmRun('1+1')
+    layout(500, 500)
+    window.dispatchEvent(new Event('resize'))
+
     expect(button('Run').disabled).toBe(false)
   })
 

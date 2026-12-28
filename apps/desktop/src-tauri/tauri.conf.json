@@ -15,6 +15,8 @@
         "title": "GeekityFlow",
         "width": 900,
         "height": 700,
+        "minWidth": 400,
+        "minHeight": 300,
         "resizable": true,
         "fullscreen": false
       }
