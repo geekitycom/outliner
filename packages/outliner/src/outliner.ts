@@ -19,9 +19,9 @@ import { injectIconStyles } from './icons'
 import { installGlobals } from './globals'
 import { TitleRow } from './titleRow'
 import { EMPTY_ENVELOPE, parseOpml, type Envelope } from './xml'
-import { caretToEnd, textOf, type TextSelection } from './dom'
+import { textOf, type TextSelection } from './dom'
 import { register } from './runtime'
-import { holds, owner, place, registerOutline, restore, suspended } from './caret'
+import { holds, place, registerOutline, suspended } from './caret'
 import type { OutlineOwner } from './caret'
 
 /** The document at one moment, and how it was being looked at. */
@@ -194,7 +194,7 @@ export class Outliner {
           const text = cursor && textOf(cursor)
           if (text && holds(text)) return this.drainResume()
           this.op.focusCursor()
-          if (text && holds(text) && !this.editor.restoreSelection()) caretToEnd(text)
+          this.editor.restoreSelection()
         } else {
           this.pasteBinFocus()
         }
@@ -350,13 +350,8 @@ export class Outliner {
   prefs(newPrefs?: OutlinerPrefs): OutlinerPrefs {
     const prefs = this.state.prefs
     if (newPrefs) {
-      const wasReadonly = prefs.readonly
-      // A headline takes text from the browser for as long as the caret is in it.
-      // Text mode stays on, so that no key replaces the headline afterwards.
-      if (newPrefs.readonly) {
-        this.editor.sanitize() // a paste still on its way in
-        this.op.blurCursor()
-      }
+      // A paste still on its way in, unless the browser has not made it yet.
+      if (newPrefs.readonly && this.pasteBin.hasChildNodes()) this.editor.sanitize()
       Object.assign(prefs, newPrefs)
       if (prefs.readonly) this.root.classList.add('readonly')
       else this.root.classList.remove('readonly')
@@ -364,11 +359,6 @@ export class Outliner {
       this.applyTypography(prefs)
       if (newPrefs.css) this.op.setStyle(newPrefs.css)
       this.applyTitleRowPref(prefs)
-      // Back to the headline, unless the caret now belongs somewhere else.
-      const current = owner()
-      if (wasReadonly && !prefs.readonly && this.op.inTextMode()) {
-        if (current.kind === 'outline' && current.root === this.root) restore()
-      }
     }
     return prefs
   }
@@ -701,8 +691,7 @@ export class Outliner {
   // --- modes ----------------------------------------------------------------
 
   setTextMode(on: boolean): void {
-    if (on) this.op.setTextMode(true)
-    else this.op.leaveTextMode()
+    this.op.setTextMode(on)
   }
   isTextMode(): boolean {
     return this.op.inTextMode()

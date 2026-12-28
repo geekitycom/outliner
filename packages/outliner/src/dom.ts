@@ -244,3 +244,36 @@ export function caretToEnd(el: Element): void {
   range.collapse(false)
   applyRange(range)
 }
+
+/**
+ * Keep the browser from changing any text in `el` while `refused()` says so. The
+ * caret and the selection stay as they are, so the user can go on once it is over.
+ */
+export function refuseInput(el: Element, refused: () => boolean): void {
+  let undo: (() => void) | null = null
+  let composing = false // since before it was refused
+  el.addEventListener('compositionstart', () => (composing = !refused()))
+  el.addEventListener('compositionend', () => (composing = false))
+  el.addEventListener('beforeinput', (e) => {
+    undo = null
+    if (!refused()) return
+    e.preventDefault()
+    // An input method changes the text all the same, so take that out afterwards.
+    const text = (e.target as Element).closest('.concord-text')
+    const selection = text && selectionIn(text)
+    if (e.cancelable || !text || !selection) return
+    // The browser has selected what was composed so far. That stays, so go after it.
+    if (composing) selection.start = selection.end
+    const { innerHTML } = text
+    undo = () => {
+      text.innerHTML = innerHTML
+      applyRange(rangeIn(text, selection))
+    }
+  })
+  el.addEventListener('input', (e) => {
+    if (!undo) return
+    e.stopImmediatePropagation()
+    undo()
+    undo = null
+  })
+}

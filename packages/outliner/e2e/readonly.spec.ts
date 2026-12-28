@@ -64,7 +64,7 @@ async function caretIn(page: Page, selector: string, text: string) {
 
 /** Keys that would each change an unlocked headline or title. */
 const REFUSED = [
-  'x', 'Backspace', 'Delete', 'Shift+Enter', 'ControlOrMeta+Enter',
+  'x', 'Backspace', 'Delete', 'Enter', 'Shift+Enter', 'ControlOrMeta+Enter',
   'ControlOrMeta+x', 'ControlOrMeta+v', 'ControlOrMeta+b', 'ControlOrMeta+i',
   'ControlOrMeta+z', 'ControlOrMeta+Backspace', 'ControlOrMeta+d',
 ]
@@ -155,7 +155,10 @@ for (const { where, selector, text, hoisted, was } of PLACES) {
       await page.keyboard.press('ControlOrMeta+c')
       await lock(page, true)
       await run(page, (o) => o.clearChanged())
-      for (const key of REFUSED) await page.keyboard.press(key)
+      for (const key of REFUSED) {
+        if (selector === TITLE && key.endsWith('Enter')) continue // ends the edit: see below
+        await page.keyboard.press(key)
+      }
       await page.keyboard.insertText('\u{1f600}') // an emoji picker or dictation
       await compose(page, ['k', '\u304b'], '\u304b')
       expect(await saved(page)).toBe(was)
@@ -304,6 +307,22 @@ test.describe('readonly on and off', () => {
     expect(await saved(page)).toBe('Doc|top|planplan|one|two|last')
   })
 
+  test('a paste that the app hears first is kept', async ({ page }) => {
+    await open(page)
+    await caretIn(page, HEADLINE, 'plan')
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.press('ControlOrMeta+c')
+    await page.keyboard.press('End')
+    await run(page, (o) => {
+      document.addEventListener('paste', () => {
+        o.setReadonly(true)
+        setTimeout(() => o.setReadonly(false), 30)
+      })
+    })
+    await page.keyboard.press('ControlOrMeta+v')
+    await expect.poll(() => saved(page)).toBe('Doc|top|planplan|one|two|last')
+  })
+
   test('drawing the outline again meanwhile does not move the caret', async ({ page }) => {
     await open(page)
     await caretIn(page, HEADLINE, 'plan')
@@ -396,6 +415,30 @@ test.describe('readonly on and off', () => {
     await page.keyboard.press('Escape')
     expect(await saved(page)).toBe('Doc|top|plan|one|two|last')
     await expect(page.locator(TITLE)).not.toBeFocused()
+  })
+
+  test('text that comes when nothing has the caret is refused', async ({ page }) => {
+    await open(page)
+    await caretIn(page, HEADLINE, 'plan')
+    await run(page, (o) => {
+      o.redraw()
+      o.setTextMode(false)
+    })
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+    await lock(page, true)
+    await page.keyboard.insertText('\u{1f600}')
+    expect(await saved(page)).toBe('Doc|top|plan|one|two|last')
+  })
+
+  test('Tab while typing does not take the typing to another headline', async ({ page }) => {
+    await open(page)
+    await caretIn(page, HEADLINE, 'plan')
+    await lock(page, true)
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Shift+Tab')
+    await lock(page, false)
+    await page.keyboard.type('X')
+    expect(await saved(page)).toBe('Doc|top|plXan|one|two|last')
   })
 
   test('Tab does not find a headline to type in', async ({ page }) => {

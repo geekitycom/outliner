@@ -6,9 +6,9 @@ import { IS_MOBILE } from './constants'
 // flipped: every handler below is refusing to run while some field has claimed
 // the caret (the title row mid-edit, an app's modal), which used to be a global
 // boolean anyone could switch back on for everyone (docs/adr/0002).
-import { drop, place, suspended } from './caret'
+import { place, suspended } from './caret'
 import { sharedClipboard } from './clipboard'
-import { closestNode, textOf } from './dom'
+import { closestNode, refuseInput, textOf } from './dom'
 import { isAllowedUrl } from './markup'
 
 function wrapperFromTarget(target: Element): Element | null {
@@ -167,6 +167,7 @@ export function bindEvents(o: Outliner): void {
   // headline whose text from before this run of typing is already saved for undo.
   // Saved only once text does change: Backspace at the start of a line announces
   // itself and then does nothing, and must not use up the undo.
+  refuseInput(root, readonly)
   root.addEventListener('beforeinput', (e) => {
     if (suspended() || readonly()) return
     const node = closestNode(e.target as Element)
@@ -174,8 +175,9 @@ export function bindEvents(o: Outliner): void {
     o.state.beforeTyping = op.snapshot()
   })
 
+  // Not refused while readonly: a change that gets here was made before that.
   root.addEventListener('input', (e) => {
-    if (suspended() || readonly()) return
+    if (suspended()) return
     if (o.state.beforeTyping) {
       o.state.change = o.state.beforeTyping
       o.state.beforeTyping = null
@@ -184,17 +186,11 @@ export function bindEvents(o: Outliner): void {
     op.markChanged()
   })
 
-  // The Tab key goes to the next headline without asking the outline.
-  root.addEventListener('focusin', (e) => {
-    if (readonly() && !suspended()) drop(e.target as Element)
-  })
-
   // --- blur / focusout ------------------------------------------------------
   root.addEventListener('focusout', (e) => {
     if (suspended()) return
     const target = e.target as Element
     if (!target.classList.contains('concord-text')) return
-    if (readonly()) return
     if ((target as HTMLElement).innerHTML.match(/^\s*<br>\s*$/)) {
       ;(target as HTMLElement).innerHTML = ''
     }

@@ -197,6 +197,18 @@ test.describe('title row', () => {
     expect(await saved(page)).toEqual({ title: 'Budget', lines: ['a', 'a1'] })
   })
 
+  test('a click on a field outside while typing goes there', async ({ page }) => {
+    await page.goto('/e2e/fixtures/title-row.html')
+    await page.evaluate(() => document.body.append(document.createElement('input')))
+    await page.locator('.concord-title-row .concord-text').click()
+    await page.keyboard.press('End')
+    await page.keyboard.type('X')
+    await page.locator('input').click()
+    await page.keyboard.type('find')
+    await expect(page.locator('input')).toHaveValue('find')
+    expect(await saved(page)).toEqual({ title: 'My DocumentX', lines: ['a', 'a1'] })
+  })
+
   test('readonly while typing keeps the text and refuses everything typed after', async ({ page }) => {
     await page.goto('/e2e/fixtures/title-row.html')
     const title = page.locator('.concord-title-row .concord-text')

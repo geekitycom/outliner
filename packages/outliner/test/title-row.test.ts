@@ -121,7 +121,7 @@ describe('title row (opt-in via prefs.titleRow)', () => {
     expect(requireTitleRowText(o).textContent).toBe('Typed But Not Committed')
     expect(o.hasChanged()).toBe(true)
     // The user can still leave the field, and then not come back to it.
-    keydownOn(el, 'Enter')
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
     expect(document.activeElement).not.toBe(el)
     expect(el.getAttribute('contenteditable')).toBe('false')
   })
@@ -392,6 +392,7 @@ describe('title row (opt-in via prefs.titleRow)', () => {
     expect(el.textContent).toBe('Budget 2027')
     expect(savedTitle(o)).toBe('Budget 2027')
     expect(o.hasChanged()).toBe(true)
+    el.blur()
   })
 
   it('loading another document after a save mid-edit leaves the edit behind', () => {

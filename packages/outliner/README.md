@@ -446,11 +446,18 @@ whether readonly was set at construction or flipped later with
 headline, keeps what was typed until then and accepts nothing more. If that changed
 the document, `hasChanged()` says so, and you can still call `save()`.
 
-When you turn readonly off again, the user can go on typing where the caret was. If
-the cursor moved in the meantime, typing in a headline goes on at the end of the new
-one, and an edit in the row stays closed. If the caret went to something outside the
-outline, or you loaded another document, the outliner does not take the caret back.
-`setTextMode(false)` works while readonly is on; `setTextMode(true)` does nothing.
+The caret and the selection stay where they are, in the row or in a headline, so
+when you turn readonly off again the user goes on typing at the same place. While
+readonly is on, the outliner refuses whatever would change the text there: keys,
+pastes, cuts, drops, dictation and input methods. Selected text can still be copied.
+Enter, Esc or a click in the outline ends an edit in the row, and keeps its text. If
+the user came to the row from a field outside the outline, turning readonly on ends
+the edit and puts the caret back in that field. `setTextMode()` does nothing while
+readonly is on.
+
+A key that makes your `opKeystroke` callback turn readonly on is refused as well. To
+save on each key press without losing it, turn readonly on and off again before the
+callback returns, or do it from an `input` listener.
 
 It is **deliberately outside the outline's cursor model** — arrow keys never
 land on it, and it's never part of `toOpml()` output (enabling or disabling

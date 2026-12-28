@@ -49,17 +49,19 @@ export function handleKeydown(event: KeyboardEvent): void {
   if (!o) return
   const op = o.op
 
-  let readonly = o.prefs().readonly === true
   const which = event.which || event.keyCode
-  if (readonly) {
-    if (which >= 37 && which <= 40) readonly = false
-    else if ((event.metaKey || event.ctrlKey) && which === 188) readonly = false
+  const moves = (which >= 37 && which <= 40) || ((event.metaKey || event.ctrlKey) && which === 188)
+  const refused = () => o.prefs().readonly === true && !moves
+  if (refused()) {
+    // The browser would take the caret to the next headline.
+    if (event.key === 'Tab' && op.inTextMode()) event.preventDefault()
+    return
   }
-  if (readonly) return
 
   const keystrokeString = getKeystroke(event)
   const kev: KeystrokeEvent = { keystroke: keystrokeString, captured: false, domEvent: event }
   o.fireKeystroke(kev)
+  if (refused()) return // the app has just turned readonly on
   let keyCaptured = kev.captured
 
   switch (keystrokeString) {

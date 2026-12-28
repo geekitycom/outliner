@@ -9,7 +9,7 @@ import { escapeXml } from './util'
 import { attributesOf, extrasIn, headField, parseOpml, withExtras } from './xml'
 import { startTag } from './namespaces'
 import { encodeQuotes, isAllowedUrl } from './markup'
-import { claim, drop, holds, place, suspended } from './caret'
+import { claim, drop, holds, place } from './caret'
 import {
   allNodes,
   childNodes,
@@ -57,8 +57,6 @@ export class Op {
   attributes: NodeAttributes
   private hoistStack: HoistFrame[] = []
   private lastSearch: SearchState | null = null
-  /** Goes up whenever the cursor is set, even to the headline it was on. */
-  cursorMoves = 0
   /** Which headline an element shows. Undo and redraw put new elements in place of
    *  the ones on the page, and this is how the two are matched up. */
   private readonly headlines = new WeakMap<Element, object>()
@@ -118,8 +116,7 @@ export class Op {
    *  that cannot be forgotten on one of the two branches. */
   focusCursor(): void {
     const text = textOf(this.getCursor() ?? this.root)
-    // While readonly only `execFormat` may, for an app, and it lets go at once.
-    if (text && (!this.o.prefs().readonly || suspended())) place(text)
+    if (text) place(text)
   }
 
   blurCursor(): void {
@@ -129,7 +126,6 @@ export class Op {
   }
 
   setCursor(node: HTMLLIElement, multiple?: boolean, multipleRange?: boolean): void {
-    this.cursorMoves++
     this.root
       .querySelectorAll('.concord-cursor')
       .forEach((el) => el.classList.remove('concord-cursor'))
@@ -153,20 +149,14 @@ export class Op {
       const c = this.getCursor()
       if (c) this.o.editor.edit(c)
     } else {
-      this.leaveTextMode()
+      this.root.classList.remove('textMode')
+      this.root
+        .querySelectorAll('.editing')
+        .forEach((el) => el.classList.remove('editing'))
+      this.blurCursor()
+      const c = this.getCursor()
+      if (c) this.o.editor.select(c)
     }
-  }
-
-  /** Changes nothing in the document, so it works while readonly too. */
-  leaveTextMode(): void {
-    if (!this.inTextMode()) return
-    this.root.classList.remove('textMode')
-    this.root
-      .querySelectorAll('.editing')
-      .forEach((el) => el.classList.remove('editing'))
-    this.blurCursor()
-    const c = this.getCursor()
-    if (c) this.o.editor.select(c)
   }
 
   // --- change tracking ------------------------------------------------------
@@ -1639,7 +1629,7 @@ export class Op {
         cursor = next
       }
     }
-    this.leaveTextMode()
+    this.setTextMode(false)
 
     if (flSetFocus) {
       const first = this.root.querySelector('.concord-node') as HTMLLIElement | null
