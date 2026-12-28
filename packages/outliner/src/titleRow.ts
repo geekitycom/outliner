@@ -336,6 +336,8 @@ export class TitleRow {
     const { cursorMoves } = op
     const textMode = op.inTextMode()
     const parked = document.activeElement
+    // The caret can also go back to another field, where the user may type on.
+    if (parked !== document.body && !this.o.container.contains(parked)) return
     const onFocusIn = (e: Event) => {
       if (e.target !== parked) forget() // the same place again is the window coming back
     }

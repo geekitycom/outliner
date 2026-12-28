@@ -178,6 +178,22 @@ test.describe('readonly on and off', () => {
     expect(await saved(page)).toBe('Doc|top|plXan|one|two|last')
   })
 
+  test('a title edit does not take the caret from another field', async ({ page }) => {
+    await open(page)
+    await page.evaluate(() => document.body.prepend(document.createElement('input')))
+    const input = page.locator('body > input')
+    await input.click()
+    await page.locator(TITLE).click()
+    // Ending the title edit sends the caret back to the input it came from.
+    await lock(page, true)
+    await expect(input).toBeFocused()
+    await page.keyboard.type('a')
+    await lock(page, false)
+    await page.keyboard.type('b')
+    await expect(input).toHaveValue('ab')
+    expect(await saved(page)).toBe('Doc|top|plan|one|two|last')
+  })
+
   test('text that comes without a key press is refused too', async ({ page }) => {
     await open(page)
     await caretIn(page, HEADLINE, 'plan')
