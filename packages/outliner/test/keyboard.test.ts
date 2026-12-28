@@ -316,17 +316,54 @@ describe('keydown dispatch: nothing reaches an outline nobody is looking at', ()
     expect(headlineCount(b)).toBe(1)
     release()
   })
+})
 
-  it('Cmd-Return splits a headline at the caret when it contains < or &', () => {
-    const text = 'a <u> & b, then c'
-    const o = mount(opml('<outline text="a &lt;u&gt; &amp; b, then c"/>'))
+describe('Cmd-Return splits a headline at the caret', () => {
+  /** Load a headline holding `text`, put the caret in it, and split it there.
+   *  `at` finds the caret's container within the headline's editable element. */
+  function split(text: string, at: (field: HTMLElement) => Node, offset: number) {
+    const attr = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
+    const o = mount(opml(`<outline text="${attr}"/>`))
     o.setTextMode(true)
     const field = o.root.querySelector<HTMLElement>('.concord-text')!
     field.focus()
-    window.getSelection()!.collapse(field.firstChild, text.indexOf('then'))
-
+    window.getSelection()!.collapse(at(field), offset)
     keydown(KEY.return, { metaKey: true })
+    return o
+  }
+  /** The text inside the first element matching `selector`. */
+  const inside = (selector: string) => (field: HTMLElement) =>
+    field.querySelector(selector)!.firstChild!
 
-    expect(topTexts(o.toOpml())).toEqual(['a <u> & b, ', 'then c'])
+  const LINK = '<a href="https://x.com/?a=1&b=2" title="t">'
+
+  it.each([
+    ['plain < and &', 'a <u> & b, then c', (f: HTMLElement) => f.firstChild!, 11, ['a <u> & b, ', 'then c']],
+    ['inside bold', '<b>bold</b> tail', inside('b'), 2, ['<b>bo</b>', '<b>ld</b> tail']],
+    ['inside a link', `${LINK}link</a> & tail`, inside('a'), 2, [`${LINK}li</a>`, `${LINK}nk</a> & tail`]],
+    ['inside nested tags', '<b>one <i>two</i></b> three', inside('i'), 1, ['<b>one <i>t</i></b>', '<b><i>wo</i></b> three']],
+    ['after a rendered tag', '<b>bold</b> tail', (f: HTMLElement) => f.lastChild!, 1, ['<b>bold</b> ', 'tail']],
+    ['between an image and its caption', '<a href="x"><img src="a.png">cap</a>', (f: HTMLElement) => f.firstChild!, 1, ['<a href="x"><img src="a.png"></a>', '<a href="x">cap</a>']],
+    ['at the start of a tag', 'see <b>bold</b>', inside('b'), 0, ['see ', '<b>bold</b>']],
+    ['at the end of a tag', '<b>bold</b> tail', inside('b'), 4, ['<b>bold</b>', ' tail']],
+    ['at the end of nested tags', '<b>a <i>b</i></b> c', inside('i'), 1, ['<b>a <i>b</i></b>', ' c']],
+    ['at the start of the headline', '<b>bold</b>', inside('b'), 0, ['', '<b>bold</b>']],
+    ['at the end of the headline', '<b>bold</b>', inside('b'), 4, ['<b>bold</b>', '']],
+  ])('%s', (_name, text, at, offset, expected) => {
+    expect(topTexts(split(text, at, offset).toOpml())).toEqual(expected)
+  })
+
+  it('ignores the <br> a browser leaves at the end of an edited line', () => {
+    const o = split('bold', (field) => {
+      field.append(document.createElement('br'))
+      return field.firstChild!
+    }, 4)
+    expect(topTexts(o.toOpml())).toEqual(['bold', ''])
+  })
+
+  it('is undone in one step', () => {
+    const o = split('<b>bold</b> tail', inside('b'), 2)
+    o.undo()
+    expect(topTexts(o.toOpml())).toEqual(['<b>bold</b> tail'])
   })
 })

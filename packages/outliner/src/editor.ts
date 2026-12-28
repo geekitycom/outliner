@@ -157,11 +157,15 @@ export class Editor {
     return opml
   }
 
-  /** A headline's text as it is saved: its markup, minus the `<br>` browsers
-   *  leave at the end of an edited line. That has to be recognized before
-   *  unescaping, while it still differs from a `<br>` the user wrote. */
+  /** A headline's text as it is saved. */
   lineText(node: Element): string {
-    const html = textOf(node)?.innerHTML ?? ''
+    return this.savedText(textOf(node)?.innerHTML ?? '')
+  }
+
+  /** The text to save for a headline's HTML: its markup, minus the `<br>`
+   *  browsers leave at the end of an edited line. That has to be recognized
+   *  before unescaping, while it still differs from a `<br>` the user wrote. */
+  savedText(html: string): string {
     return this.unescape(html.match(/^(.+)<br>\s*$/)?.[1] ?? html)
   }
 

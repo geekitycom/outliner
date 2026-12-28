@@ -19,18 +19,6 @@ export function escapeXmlAttribute(input: unknown): string {
   return escapeXml(input).replace(/[\t\n\r]/g, (c) => `&#${c.charCodeAt(0)};`)
 }
 
-/** 1-based substring (mirrors the original `stringMid`). */
-export function stringMid(s: string, ix: number, len: number): string {
-  return s.substr(ix - 1, len)
-}
-
-/** Delete `ct` characters starting at 1-based index `ix`. */
-export function stringDelete(s: string, ix: number, ct: number): string {
-  const start = ix - 1
-  const end = ix + ct - 1
-  return s.substr(0, start) + s.substr(end)
-}
-
 export function beep(): void {
   // The original tried a host-provided speakerBeep(); we just log.
   console.log('beep')

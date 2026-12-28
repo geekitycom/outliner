@@ -143,6 +143,32 @@ export function applyRange(range: Range): void {
   sel.addRange(range)
 }
 
+/**
+ * What `field` holds on either side of `range`'s end, as HTML. Formatting around
+ * that point is closed on the left and opened again on the right.
+ */
+export function splitHtml(field: Element, range: Range): [string, string] {
+  // A browser's trailing <br> would otherwise become the whole of the right side.
+  if (field.lastChild?.nodeName === 'BR') field.lastChild.remove()
+  field.normalize()
+  const right = range.cloneRange()
+  right.collapse(false)
+  right.setEnd(field, field.childNodes.length)
+  // From the edge of an element, step outside it: splitting it there would
+  // leave an empty copy behind.
+  for (;;) {
+    const { startContainer: at, startOffset: offset } = right
+    if (at === field) break
+    const length = at instanceof Text ? at.length : at.childNodes.length
+    if (offset === 0) right.setStartBefore(at)
+    else if (offset === length) right.setStartAfter(at)
+    else break
+  }
+  const holder = document.createElement('div')
+  holder.append(right.extractContents())
+  return [field.innerHTML, holder.innerHTML]
+}
+
 /** Put the caret at the end of a contenteditable element's contents. */
 export function caretToEnd(el: Element): void {
   const range = document.createRange()

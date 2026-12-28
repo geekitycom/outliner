@@ -15,6 +15,7 @@ import {
   nodeParents,
   nextNode,
   prevNode,
+  splitHtml,
   textOf,
 } from './dom'
 
@@ -698,6 +699,21 @@ export class Op {
     const t = textOf(node)
     if (t) t.innerHTML = this.o.editor.escape(text)
     return true
+  }
+
+  /** Move what follows the caret into a new headline below. One undo reverts it. */
+  splitLine(): void {
+    const cursor = this.getCursor()
+    const text = cursor ? textOf(cursor) : null
+    const range = getConcordRange()
+    if (!text || !range || !text.contains(range.endContainer)) return
+    this.saveState()
+    const unsplit = this.o.state.change
+    const { editor } = this.o
+    const [left, right] = splitHtml(text, range).map((html) => editor.savedText(html))
+    text.innerHTML = editor.escape(left)
+    this.insert(right, DOWN)
+    this.o.state.change = unsplit
   }
 
   getRenderMode(): boolean {
