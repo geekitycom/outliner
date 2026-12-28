@@ -12,6 +12,8 @@ use std::collections::HashMap;
 // (the dirty map, the live window labels), asks `flow::advance` what to do,
 // and carries out the `Step`s it hands back. It decides nothing itself.
 mod flow;
+#[allow(dead_code)]
+mod grants;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
