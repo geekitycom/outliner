@@ -600,6 +600,20 @@ describe('an edit made while a save is being written', () => {
     expect(rustDirty()).toBe(true)
   })
 
+  it('counts as unsaved while a document without changes is written again', async () => {
+    outliner.clearChanged()
+    outliner.root.classList.toggle('any-change') // has the state reported
+    await settle()
+    expect(rustDirty()).toBe(false)
+
+    const saving = saveDocument()
+    expect(rustDirty()).toBe(true)
+
+    finishWrite()
+    await saving
+    expect(rustDirty()).toBe(false)
+  })
+
   it('counts as unsaved until the write is done', async () => {
     const saving = saveDocument()
     outliner.root.classList.toggle('any-change') // has the state reported mid-write

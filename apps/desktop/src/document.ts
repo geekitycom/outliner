@@ -385,6 +385,7 @@ async function writeDocument(path: string): Promise<boolean> {
   const hadChanges = outliner.hasChanged()
   clearDirty()
   writesInFlight++
+  syncTitle() // so that Rust agrees with isDirty() while the write runs
   try {
     await invoke('write_file', { path, contents })
   } catch (err) {
