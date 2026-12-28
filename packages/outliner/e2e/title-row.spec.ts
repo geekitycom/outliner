@@ -184,8 +184,8 @@ test.describe('title row', () => {
     }
   }
 
-  // These take the field away, so the edit has to end. Nothing already typed may
-  // be lost except where the host asked for that.
+  // These take the field away, so the edit has to end. Nothing already
+  // typed may be lost.
   test('hiding the row while typing keeps the text', async ({ page }) => {
     await page.goto('/e2e/fixtures/title-row.html')
     await page.locator('.concord-title-row .concord-text').click()
@@ -197,15 +197,27 @@ test.describe('title row', () => {
     expect(await saved(page)).toEqual({ title: 'Budget', lines: ['a', 'a1'] })
   })
 
-  test('readonly while typing refuses the text and everything typed after', async ({ page }) => {
+  test('readonly while typing keeps the text and refuses everything typed after', async ({ page }) => {
     await page.goto('/e2e/fixtures/title-row.html')
     const title = page.locator('.concord-title-row .concord-text')
     await title.click()
+    await page.keyboard.press('ControlOrMeta+a')
     await page.keyboard.type('Budget')
     await page.evaluate(() => (window as unknown as PageOutliner).outliner.setReadonly(true))
     await page.keyboard.type(' 2027')
-    await expect(title).toHaveText('My Document')
-    expect(await saved(page)).toEqual({ title: 'My Document', lines: ['a', 'a1'] })
+    await expect(title).toHaveText('Budget')
+    expect(await saved(page)).toEqual({ title: 'Budget', lines: ['a', 'a1'] })
+  })
+
+  test('readonly while typing in a headline does the same', async ({ page }) => {
+    await page.goto('/e2e/fixtures/title-row.html')
+    const headline = page.locator('.concord-root .concord-text').first()
+    await headline.click()
+    await page.keyboard.type('b')
+    await page.evaluate(() => (window as unknown as PageOutliner).outliner.setReadonly(true))
+    await page.keyboard.type('c')
+    await expect(headline).toHaveText('ab')
+    expect(await saved(page)).toEqual({ title: 'My Document', lines: ['ab', 'a1'] })
   })
 
   // A native Save/Open panel takes focus away from the field without a blur

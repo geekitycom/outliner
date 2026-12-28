@@ -106,14 +106,9 @@ describe('title row (opt-in via prefs.titleRow)', () => {
     expect(requireTitleRowText(later).getAttribute('contenteditable')).toBe('true')
   })
 
-  it('going readonly mid-edit abandons the edit rather than committing it', () => {
-    // The one place the row's usual "settle an interrupted edit as a commit"
-    // rule has to invert. Everywhere else, committing keeps text the user typed
-    // on purpose; here committing would write the document change that turning
-    // readonly on exists to forbid -- and the caller asking for readonly is the
-    // app (the file is locked, this is a preview), not the user finishing a
-    // thought. So the edit is abandoned, the field goes back to what it said
-    // before, and the title is untouched.
+  it('going readonly mid-edit keeps what was typed until then', () => {
+    // It was typed while the document could still be changed, like the text of a
+    // headline, which is in the document as soon as it is typed.
     const o = mount(opmlTitled('Original', '<outline text="a"/>'))
     o.prefs({ titleRow: true })
     const el = requireTitleRowText(o)
@@ -122,10 +117,11 @@ describe('title row (opt-in via prefs.titleRow)', () => {
 
     o.setReadonly(true)
 
-    expect(o.getTitle()).toBe('Original')
-    expect(requireTitleRowText(o).textContent).toBe('Original')
-    // The abandoned edit must also have handed the caret back, or the outline
-    // stays suspended forever behind a field nobody can even type in.
+    expect(o.getTitle()).toBe('Typed But Not Committed')
+    expect(requireTitleRowText(o).textContent).toBe('Typed But Not Committed')
+    expect(o.hasChanged()).toBe(true)
+    // The edit must also have handed the caret back, or the outline stays
+    // suspended forever behind a field nobody can even type in.
     keydown(KEY.down)
     expect(o.cursor.getLineText()).toBe('a')
   })
@@ -389,13 +385,13 @@ describe('title row (opt-in via prefs.titleRow)', () => {
     expect(document.activeElement).not.toBe(el)
   })
 
-  it('going readonly after a save mid-edit keeps the title that was saved', () => {
+  it('going readonly after a save mid-edit keeps what was typed after the save', () => {
     const { o, el } = savedMidEdit()
     el.textContent = 'Budget 2027'
     o.setReadonly(true)
-    expect(el.textContent).toBe('Budget')
-    expect(savedTitle(o)).toBe('Budget')
-    expect(o.hasChanged()).toBe(false)
+    expect(el.textContent).toBe('Budget 2027')
+    expect(savedTitle(o)).toBe('Budget 2027')
+    expect(o.hasChanged()).toBe(true)
   })
 
   it('loading another document after a save mid-edit leaves the edit behind', () => {
