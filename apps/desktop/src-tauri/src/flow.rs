@@ -120,8 +120,8 @@ pub enum Input {
   /// "This window is gone" is an observation; "therefore skip it" is a
   /// decision, and decisions belong in here.
   Vanished { label: String },
-  /// A window's frontend reported unsaved changes. After Don't Save, when the
-  /// document was unsaved already, it does so only for a new edit.
+  /// A window's frontend reported an edit since the last save or Don't Save. A
+  /// save does not count, although the window is dirty while it is written.
   Edited { label: String },
 }
 

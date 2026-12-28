@@ -195,9 +195,9 @@ impl SendableNsWindow {
 struct TabGroupSeen(Mutex<HashMap<String, usize>>);
 
 #[tauri::command]
-fn set_dirty(app: tauri::AppHandle, label: String, dirty: bool) {
+fn set_dirty(app: tauri::AppHandle, label: String, dirty: bool, edited: bool) {
   app.state::<DirtyWindows>().0.lock().unwrap().insert(label.clone(), dirty);
-  if dirty {
+  if edited {
     run_flow(&app, flow::Input::Edited { label });
   }
 }

@@ -487,9 +487,10 @@ quit drops the list and has nothing to put back. This also means that `app.exit(
 windows are still dirty, so the `ExitRequested` handler from design note 7 checks the dirty map
 only for an exit without a code, which is one that no quit asked about.
 
-An answer covers only the edits there were when it was given. `syncTitle()` therefore calls
-`set_dirty` once more for the first edit after Don't Save, although the value is still `true`. If a
-window that has answered reports an edit, the quit stops as soon as the open prompt is answered:
+An answer covers only the edits there were when it was given. `set_dirty` therefore also says
+whether there is a new edit (`edited`), and `syncTitle()` calls it for the first one after Don't
+Save although `dirty` is still `true`. A save makes the document dirty while it is written, but
+that is not an edit. If a window that has answered reports an edit, the quit stops as soon as the open prompt is answered:
 exiting would lose that edit, and asking again could go on forever.
 
 **9. The Reorg menu binds accelerators that shadow the outliner's own keydown handler — on

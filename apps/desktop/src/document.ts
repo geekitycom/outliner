@@ -119,7 +119,9 @@ function syncTitle(): void {
     // flow (Cmd-Q, see main.ts's 'menu-quit' listener) has to know *before*
     // prompting anything whether there's anything to prompt about, and Rust
     // has no way to reach into this window's JS state on its own.
-    invoke('set_dirty', { label: getCurrentWindow().label, dirty }).catch((err: unknown) => {
+    // `edited` keeps a write, which counts as dirty while it runs, apart from
+    // changes that a quit has yet to ask about.
+    invoke('set_dirty', { label: getCurrentWindow().label, dirty, edited: newEdits }).catch((err: unknown) => {
       console.error('set_dirty failed:', err)
     })
   }
