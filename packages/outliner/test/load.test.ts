@@ -1,6 +1,6 @@
-// A file that is not XML must not cost the user the outline that is open.
+// A file that is not an outline must not cost the user the outline that is open.
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { RIGHT } from '../src'
+import { EMPTY_OPML, RIGHT } from '../src'
 import type { Outliner } from '../src'
 import { mount, opml } from './helpers'
 
@@ -14,6 +14,11 @@ const BROKEN: Array<[string, () => string | Document]> = [
     'already parsed by the app',
     () => new DOMParser().parseFromString('<opml><body><outline text="x"/>', 'application/xml'),
   ],
+  ['that is a web page', () => '<html><head><title>x</title></head><body><p>Hi</p></body></html>'],
+  ['that is an empty web page', () => '<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>'],
+  ['that is a feed', () => '<rss version="2.0"><channel><title>x</title><item/></channel></rss>'],
+  ['with a body of something else', () => '<TEI><text><body><p>Hi</p></body></text></TEI>'],
+  ['that is a web page parsed as one', () => new DOMParser().parseFromString('<p>Hi', 'text/html')],
 ]
 
 /** A hoisted outline with an undo step, unsaved changes and an open title-row edit. */
@@ -66,6 +71,28 @@ it('loadOpml() says when it has loaded a file', () => {
   expect(mount().loadOpml(good)).toBe(true)
 })
 
+describe('loadOpml() is not strict about', () => {
+  const line = '<outline text="new"/>'
+  it.each([
+    ['a missing <head>', `<opml version="2.0"><body>${line}</body></opml>`, 'new\n'],
+    ['a missing version', `<opml><head/><body>${line}</body></opml>`, 'new\n'],
+    ['an empty <body>', '<opml version="2.0"><head/><body/></opml>', ''],
+    ['a <body> with only a comment', '<opml version="2.0"><body><!-- none --></body></opml>', ''],
+    ['a missing <body>', '<opml version="2.0"><head><title>new</title></head></opml>', ''],
+    ['a <body> on its own', `<body>${line}</body>`, 'new\n'],
+    ['an empty <body> on its own', '<body/>', ''],
+    ['another element around it', `<outlineDocument><head/><body>${line}</body></outlineDocument>`, 'new\n'],
+    ['another element around an empty one', '<outlineDocument><head/><body> </body></outlineDocument>', ''],
+    ['more elements around it', `<file><opml><body>${line}</body></opml></file>`, 'new\n'],
+    ['a namespace', `<opml xmlns="http://opml.org/spec2"><body>${line}</body></opml>`, 'new\n'],
+    ['the empty outline', EMPTY_OPML, '\n'],
+  ])('%s', (_, file, text) => {
+    const o = mount(opml('<outline text="old"/>'))
+    expect(o.loadOpml(file)).toBe(true)
+    expect(o.toText()).toBe(text)
+  })
+})
+
 describe('open()', () => {
   afterEach(() => vi.restoreAllMocks())
   const answer = (response: Response | Error) =>
@@ -82,6 +109,7 @@ describe('open()', () => {
 
   it.each([
     ['does not parse', new Response('<opml><body><outline text="x"/>')],
+    ['is a web page', new Response('<html><body><p>Log in</p></body></html>')],
     ['is an error page', new Response('<html><body><p>Gone</p></body></html>', { status: 404 })],
     ['never comes', new TypeError('Failed to fetch')],
   ])('leaves the outline alone when the answer %s', async (_, response) => {
