@@ -7,9 +7,13 @@ const XML_CHAR_MAP: Record<string, string> = {
   '"': '&quot;',
 }
 
+/** Everything outside XML 1.0's `Char`, lone surrogates included. Not even an
+ *  escape makes these legal: a parser rejects the whole document. */
+const XML_FORBIDDEN = /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu
+
 export function escapeXml(input: unknown): string {
   let s = String(input)
-  s = s.replace(/\u00A0/g, ' ')
+  s = s.replace(XML_FORBIDDEN, '').replace(/\u00A0/g, ' ')
   return s.replace(/[<>&"]/g, (ch) => XML_CHAR_MAP[ch])
 }
 

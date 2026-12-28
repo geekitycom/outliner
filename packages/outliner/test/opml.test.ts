@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Outliner } from '../src'
-import { mount, opml, bodyTree } from './helpers'
+import { mount, opml, bodyTree, topTexts } from './helpers'
 
 /** Find a node's `<li>` element anywhere in the live DOM by its headline text. */
 function findByText(o: Outliner, text: string): HTMLLIElement {
@@ -141,5 +141,44 @@ describe('head data model', () => {
     o.setHeaders({ customThing: 'x' })
     expect(seen).toHaveLength(2)
     expect(seen[1]).toMatchObject({ title: 'New Title', customThing: 'x' })
+  })
+})
+
+describe('characters XML 1.0 forbids', () => {
+  // A file holding any one of these cannot be parsed, so it could not be reopened.
+  const controls = Array.from({ length: 0x20 }, (_, i) => String.fromCharCode(i))
+    .filter((c) => !'\t\n\r'.includes(c))
+  const FORBIDDEN = [...controls, '\ud800', '\udc00', '\ufffe', '\uffff'].join('.')
+  const DOTS = '.'.repeat(FORBIDDEN.split('.').length - 1)
+  const KEPT = '\u007f\u0085\ud7ff\ue000\ufffd\u{1f600}\u{10ffff}'
+
+  const parse = (xml: string) => new DOMParser().parseFromString(xml, 'application/xml')
+
+  it('are dropped wherever text is written, and nothing else is', () => {
+    const o = mount(opml('<outline text="a"/>'))
+    const text = `x${FORBIDDEN}y${KEPT}`
+    // Set on the element: innerHTML would replace some of these itself.
+    o.root.querySelector('.concord-text')!.textContent = text
+    o.cursor.attributes.setOne('note', text)
+    o.setTitle(text)
+    o.setHeaders({ custom: text })
+
+    const saved = `x${DOTS}y${KEPT}`
+    for (const xml of [o.toOpml(text), o.cursorToOpml()]) {
+      const doc = parse(xml)
+      expect(doc.querySelector('parsererror')).toBeNull()
+      expect(doc.querySelector('head > title')?.textContent).toBe(saved)
+      expect(bodyTree(xml)).toEqual([{ text: saved, attrs: { note: saved }, children: [] }])
+    }
+    const head = parse(o.toOpml(text))
+    expect(head.querySelector('custom')?.textContent).toBe(saved)
+    expect(head.querySelector('ownerName')?.textContent).toBe(saved)
+  })
+
+  it('do not empty the outline when render mode is toggled', () => {
+    const o = mount(opml('<outline text="a"/>'))
+    o.setLineText('x\u000by')
+    o.setRenderMode(false)
+    expect(topTexts(o.toOpml())).toEqual(['xy'])
   })
 })
