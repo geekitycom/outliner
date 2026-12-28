@@ -285,7 +285,8 @@ design note 12 for why. The predefined native items are not in that file and nev
     `-R`) — `reorg(UP/DOWN/LEFT/RIGHT)`: move the cursor headline within its siblings or across
     outline levels.
   - **Toggle comment** (`Cmd/Ctrl-\`) — `toggleComment()`.
-  - **Run selection** (`Cmd/Ctrl-/`) — `runSelection()`.
+  - **Run selection** (`Cmd/Ctrl-/`) — evaluates the headline as JavaScript, after a prompt that
+    shows the line and asks. Cancel is the default. See design note 13.
   - **Delete Line** (no accelerator) — `deleteLine()`.
   - **Promote** (`Cmd/Ctrl-[`) / **Demote** (`Cmd/Ctrl-]`) — `promote()` / `demote()`.
   - **Sort** (no accelerator) — `sort()`.
@@ -303,7 +304,7 @@ design note 12 for why. The predefined native items are not in that file and nev
 
 ## Design notes
 
-Twelve choices here look like omissions or overengineering but aren't — please don't "fix" them
+Thirteen choices here look like omissions or overengineering but aren't — please don't "fix" them
 without reading this first.
 
 **1. The menu is built in Rust (`build_menu` in `src-tauri/src/lib.rs`), not JS.** It used to be
@@ -349,10 +350,11 @@ Shortcuts having no accelerator of its own: the conventional `Cmd-/` is already 
 outliner's `run-selection`, so giving the menu item that accelerator would shadow it the same
 way an Edit-menu Undo would shadow Cmd-Z.
 
-**4. `core:default` (in `capabilities/default.json`) only grants read-only window
-permissions.** It includes things like `allow-title` and `allow-get-all-windows`, but *not*
-`allow-set-title`, `allow-destroy`, `allow-set-size`, `allow-center`, `allow-minimize`, or any
-other window command that changes state. A denied permission fails silently — the promise
+**4. `capabilities/default.json` lists the exact commands the frontend calls, and not
+`core:default`.** That set looks like a harmless baseline, but it includes image, menu and tray
+commands that take file paths, which a script in the webview could call (design note 6). It also
+does not cover any window command that changes state, such as `set-title`, `destroy`, `set-size`,
+`center` or `minimize`. A denied permission fails silently — the promise
 rejects but nothing surfaces it by default — which is exactly how the window title (and its `•`
 dirty marker) and the red traffic-light close button ended up doing nothing for a while: the app
 called `setTitle()`/`destroy()` without either permission granted, and both call sites `void`-ed
@@ -361,15 +363,15 @@ the returned promise. Both are now covered by explicit `core:window:allow-set-ti
 `syncTitle()` in `src/document.ts` and `closeTab()` in `src/main.ts`). Any *new* window
 operation (`setSize`, `center`, `minimize`, `setFullscreen`, ...) needs its own explicit
 `core:window:allow-*` entry added to `capabilities/default.json` — check
-`src-tauri/gen/schemas/macOS-schema.json` for the exact permission string, and don't assume
-`core:default` already covers it. Multi-window support itself needed **no new entries**:
+`src-tauri/gen/schemas/macOS-schema.json` for the exact permission string. Multi-window support itself needed **no new entries**:
 window creation happens entirely in Rust via `WebviewWindowBuilder` (never exposed to the
 frontend as an invokable command), and resolving/emitting to the focused window are plain Rust
 API calls, not IPC — the ACL only gates frontend-to-backend `invoke()` calls. `listen()` on the
-frontend side needed nothing new either: `core:event:default` (which covers `allow-listen`) is
-already pulled in by `core:default`. The custom `open_path_in_new_tab` command follows the
-same pattern as `read_file`/`write_file` below — an app-defined command, not a plugin command,
-so it isn't ACL-gated at all, and neither are `set_dirty` or `flow_response`.
+frontend side is covered by `core:event:allow-listen` and `allow-unlisten`.
+`core:webview:allow-internal-toggle-devtools` is there for the devtools shortcut, which only
+exists in debug builds. App-defined commands (`read_file`, `write_file`, `pick_open_path`,
+`pick_save_path`, `open_path_in_new_tab`, `set_dirty`, `flow_response`) are not ACL-gated at all,
+so any that takes a path has to do its own check. Design note 6 covers that check.
 
 **5. A capability has two independent gates: which permissions it grants, and which
 *windows* it applies to.** Granting a permission does nothing for a window the capability
@@ -387,17 +389,33 @@ needs, and a glob can't drift out of sync with the label scheme in `lib.rs` the 
 explicit list can. A future window type that genuinely needs *narrower* permissions should get
 its own capability file rather than narrowing this one.
 
-**6. File I/O uses two custom Rust commands (`read_file` / `write_file` in
-`src-tauri/src/lib.rs`) instead of `tauri-plugin-fs`.** `tauri-plugin-fs` scopes filesystem
-access by path pattern declared up front in capabilities. A path the user just picked from the
-native Open/Save dialog isn't in any such scope — there's no way to declare "whatever the user
-picks next" ahead of time. Making the plugin work at all would mean granting a blanket `"**"`
-scope, i.e. unrestricted filesystem access from the frontend. The two commands here are ten
-lines of `std::fs::read_to_string` / `std::fs::write` with errors mapped to strings for the
-frontend to show via the dialog plugin's `message()` — a much smaller, path-specific grant than
-opening up the fs plugin. `@tauri-apps/plugin-dialog` is still used for the native pickers
-themselves (`dialog:default` in `capabilities/default.json`, i.e. `allow-message` /
-`allow-open` / `allow-save`) — only the actual disk reads/writes are custom.
+**6. The webview can only read and write files the user chose, and Rust decides which those
+are.** File I/O uses two custom commands (`read_file` / `write_file` in `src-tauri/src/lib.rs`)
+instead of `tauri-plugin-fs`. The plugin scopes access by path patterns declared up front, a path
+the user has yet to pick fits none of them, and the only pattern that would work is `"**"`.
+
+Custom commands are not gated by capabilities, so these two used to accept any path the frontend
+sent. A script that got into the webview could have read or overwritten any file the user can.
+`src-tauri/src/grants.rs` now holds the paths each window may use, and both commands refuse any
+other. The rules:
+
+- **Only Rust adds a path.** The Open and Save dialogs are run by the `pick_open_path` and
+  `pick_save_path` commands, which record the user's choice before returning it. That is why the
+  frontend does not call `open()`/`save()` from `@tauri-apps/plugin-dialog`, and why the capability
+  grants only `dialog:allow-message`. A path reported back by the webview would prove nothing.
+- **A grant belongs to one window.** Opening a file in a new tab shares the path with the new
+  window before it is built, because its script reads the file as it boots. The `?path=` in its URL
+  (design note 2) says what to load and carries no authority. A window's grants go when it is
+  destroyed.
+- **Paths are compared as exact strings and never canonicalized.** The frontend sends back the
+  string Rust gave it, so any other spelling did not come from the user. Canonicalizing could only
+  widen what is accepted, and it fails for a Save As target that does not exist yet. A chosen
+  symlink is followed, as in any editor, and a script cannot create or retarget one with these
+  commands.
+
+Open and Save As are the only ways a path reaches this app today. A new one — opening from Finder,
+drag and drop, a recent-files list — has to record its grant in Rust, from the native event, and not
+through a command the webview can call.
 
 **7. Quit (`Cmd/Ctrl-Q`) is a custom menu item, not the predefined `.quit()` — resist the urge
 to "simplify" it back.** Every *other* native item in the app submenu (About, Services,
@@ -484,7 +502,9 @@ what `Outliner.toggleComment()` does internally, via `Script.toggleComment()`), 
 the rest. None of them branch on text-editing mode or guard on cursor state the way, say, `case
 'select-all'` does (it calls the browser's `document.execCommand('selectAll', ...)` in text mode
 but a DOM-level selection walk otherwise) — so replacing "the keydown handler runs this case"
-with "the menu item calls this same method directly" changes nothing observable. Shadowing a
+with "the menu item calls this same method directly" changes nothing observable. Run selection is
+the exception: `opKeystroke` in `document.ts` intercepts the library's Cmd-/ so that both routes
+reach the same prompt (design note 13). Shadowing a
 call with an identical call is behavior-preserving. A predefined Undo/Select All menu item would
 instead have invoked the *webview's* native undo/select-all — a genuinely different operation
 from the outliner's own — which is why those two stay unbound and always will.
@@ -661,6 +681,25 @@ for exactly this), so it can no longer drift from either. It had — `Cmd-F`, `C
 the app's own group though the library binds it. What stays hand-written there is only what
 neither source contains: which group a shortcut belongs in, what order the rows read in, and what
 each library command does.
+
+**13. The content security policy allows `'unsafe-eval'` and inline styles, and nothing else that
+is inline.** `app.security.csp` in `tauri.conf.json` starts from `default-src 'none'`. The parts
+that look loose:
+
+- `script-src 'self' 'unsafe-eval'`. Run selection is a direct `eval` in the library. Allowing it
+  does not allow inline `<script>`, `onerror=` attributes or `javascript:` URLs, which is how markup
+  in an outline would run script. What it does mean is that Run selection executes with everything
+  the window can do, on a line that may have come from someone else's file. So `runSelection()` in
+  `document.ts` shows the line and asks first, for the menu item and for the library's own Cmd-/.
+- `style-src 'unsafe-inline'`. The library injects a `<style>` element for its icons and another for
+  its preferences. If `index.html` ever gains a `<style>` element, Tauri will add a nonce to this
+  directive and browsers then ignore `'unsafe-inline'`, so keep styles in CSS files.
+- `img-src https:`. Outlines can contain remote images. It also means a script that did run could
+  still send data out in an image URL. The path grants in design note 6 are what limit how much it
+  could have to send.
+
+In `tauri dev` the pages come from Vite and Tauri's policy never reaches them, so `vite.config.ts`
+puts the same policy in the page, plus what Vite's own client needs.
 
 ## Known limitations
 
