@@ -12,7 +12,7 @@ authors = ["Andrew Shell <andrew@andrewshell.org>"]
 license = "GPL-3.0-or-later"
 repository = "https://github.com/geekitycom/outliner"
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.94"
 # This crate is the desktop app's shell, not a library anyone should depend on,
 # and "app" is a generic enough name that an accidental `cargo publish` would be
 # both possible and unwelcome. The npm package in packages/outliner is the only
