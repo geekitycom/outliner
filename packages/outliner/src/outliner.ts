@@ -18,7 +18,7 @@ import { bindEvents } from './events'
 import { injectIconStyles } from './icons'
 import { installGlobals } from './globals'
 import { TitleRow } from './titleRow'
-import { EMPTY_ENVELOPE, parseXml, type Envelope } from './xml'
+import { EMPTY_ENVELOPE, parseOpml, type Envelope } from './xml'
 import { caretToEnd, textOf, type TextSelection } from './dom'
 import { register } from './runtime'
 import { holds, owner, place, registerOutline, restore, suspended } from './caret'
@@ -443,9 +443,9 @@ export class Outliner {
   // --- content I/O ----------------------------------------------------------
 
   /**
-   * Load an OPML document, replacing the outline. If `opml` is not well-formed XML,
-   * return false and leave the outline as it is, along with its undo step, its
-   * unsaved changes and any edit in progress.
+   * Load an OPML document, replacing the outline. If `opml` is not well-formed XML, or
+   * is something else than an outline, return false and leave the outline as it is,
+   * along with its undo step, its unsaved changes and any edit in progress.
    *
    * Headline text is treated as untrusted (see markup.ts) unless `rawHtml` is
    * true. **Pass `rawHtml` only for a document your app wrote itself**: every
@@ -453,7 +453,7 @@ export class Outliner {
    * with your page's privileges.
    */
   loadOpml(opml: string | Document, setFocus = true, rawHtml = false): boolean {
-    const doc = parseXml(opml)
+    const doc = parseOpml(opml)
     if (!doc) return false
     // Discard -- never commit -- a title-row edit still in progress. The edit
     // belongs to the document being replaced, so committing it writes one
@@ -524,7 +524,7 @@ export class Outliner {
   }
 
   /** Insert the headlines of an OPML document. Returns false, and changes nothing,
-   *  if it is not well-formed XML. */
+   *  if `loadOpml()` would refuse it. */
   insertXml(opml: string | Document, dir?: Direction): boolean {
     return this.op.insertXml(opml, dir)
   }
@@ -780,7 +780,7 @@ export class Outliner {
   /**
    * Fetch an outline from `openUrl` and load it. Returns false, and leaves the
    * outline as it is, if the request fails, the status is not 2xx, or the answer
-   * is not well-formed XML.
+   * is not an outline.
    */
   async open(id: string, openUrl: string): Promise<boolean> {
     const params = new URLSearchParams()

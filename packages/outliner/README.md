@@ -284,14 +284,18 @@ does at the real root. The rest of the document is not affected.
 ### Loading
 
 `loadOpml(opml)` replaces the outline and returns `true`. If `opml` is not well-formed
-XML, it returns `false` and changes nothing: the outline, its undo step, its unsaved
-changes and an open title-row edit all stay. Check the result before you treat a file
-as open. Otherwise the next save writes the old outline over the new file.
+XML, or is something else than an outline, such as a web page or a feed, it returns
+`false` and changes nothing: the outline, its undo step, its unsaved changes and an
+open title-row edit all stay. Check the result before you treat a file as open.
+Otherwise the next save writes the old outline over the new file.
 `insertXml()` follows the same rule.
+
+An outline is any file whose root is `<opml>`, whatever is missing in it. Without
+`<opml>`, a `<body>` is enough if it holds headlines or is empty.
 
 `await outliner.open(id, url)` posts `id` to your server (as `url` if it is an `http`
 address) and loads the answer. It resolves to `false`, and leaves the outline alone,
-if the request fails, the status is not 2xx, or the answer does not parse. To empty
+if the request fails, the status is not 2xx, or the answer is not an outline. To empty
 the outline, call `wipe()`.
 
 ### Saving

@@ -3,22 +3,39 @@
 // programs put them there, so the next save writes them back.
 import type { OpmlAttributes } from './types'
 
-/** Where browsers put the error for a file that is not XML: Gecko, then the rest. */
-const PARSER_ERROR = [
-  'http://www.mozilla.org/newlayout/xml/parsererror.xml',
-  'http://www.w3.org/1999/xhtml',
-]
+/**
+ * Whether a browser put an error in `doc` instead of throwing. Gecko returns nothing
+ * but the error. Blink and WebKit put it first in the root element, before what they
+ * read, and start it with a heading. A file may hold an element of that name itself.
+ */
+function failedToParse({ documentElement: root }: Document): boolean {
+  if (root.namespaceURI === 'http://www.mozilla.org/newlayout/xml/parsererror.xml') return true
+  const first = root.firstElementChild
+  return (
+    first?.localName === 'parsererror' &&
+    first.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
+    first.firstElementChild?.localName === 'h3'
+  )
+}
 
 /**
- * Parse `xml`, or return null if it is not well-formed. A browser does not throw:
- * it returns what it read before the mistake, with an error element in it. An app
- * that did its own parsing may hand over a document like that.
+ * Whether this is an outline: OPML, or a `<body>` that holds headlines or nothing. A web
+ * page has a `<body>` too, and so do other formats.
  */
-export function parseXml(xml: string | Document): Document | null {
+function holdsOutline(doc: Document): boolean {
+  const root = doc.documentElement.localName
+  if (root === 'opml') return true
+  const body = doc.querySelector('body')
+  if (!body) return false
+  if (Array.from(body.children).some((el) => el.tagName.toLowerCase() === 'outline')) return true
+  return root !== 'html' && body.children.length === 0 && !body.textContent?.trim()
+}
+
+/** Parse `xml`, or return null if it is not well-formed or not an outline. An app that
+ *  did its own parsing may hand over a document with an error in it. */
+export function parseOpml(xml: string | Document): Document | null {
   const doc = typeof xml === 'string' ? new DOMParser().parseFromString(xml, 'application/xml') : xml
-  if (!doc.documentElement) return null
-  const failed = PARSER_ERROR.some((ns) => doc.getElementsByTagNameNS(ns, 'parsererror').length > 0)
-  return failed ? null : doc
+  return doc.documentElement && !failedToParse(doc) && holdsOutline(doc) ? doc : null
 }
 
 /** An element, comment, processing instruction or text that the outliner does not
