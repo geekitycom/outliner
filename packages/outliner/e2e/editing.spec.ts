@@ -228,6 +228,55 @@ test.describe('editing (global build)', () => {
     expect((await structure(page)).top).toEqual(['a', '3bbbb1', 'cccc2'])
   })
 
+  // The caret stays between the same two characters, whether the markup around it
+  // is on screen or not.
+  for (const hoisted of [false, true]) {
+    test(`a render toggle while typing keeps the edit and the caret${hoisted ? ', hoisted' : ''}`, async ({
+      page,
+    }) => {
+      await page.goto('/e2e/fixtures/demo.html')
+      await page.evaluate((hoisted) => {
+        const { outliner } = window as unknown as {
+          outliner: { loadOpml(x: string): void; hoist(): void }
+        }
+        const line = '<outline text="a &lt;b&gt;bold&lt;/b&gt; &amp;amp; c"/>'
+        outliner.loadOpml(
+          `<opml version="2.0"><head/><body>${hoisted ? `<outline text="p">${line}</outline>` : line}</body></opml>`,
+        )
+        if (hoisted) outliner.hoist()
+      }, hoisted)
+      const saved = async () => {
+        const { top, firstChildren } = await structure(page)
+        return hoisted ? firstChildren : top
+      }
+      const text = page.locator('.concord-root .concord-text')
+      await text.click()
+      await page.keyboard.press('Home')
+      for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight')
+
+      await page.keyboard.press('ControlOrMeta+Backquote') // show the markup
+      await expect(text).toBeFocused()
+      await page.keyboard.type('1')
+      expect(await saved()).toEqual(['a <b>bo1ld</b> &amp; c'])
+
+      await page.keyboard.press('ControlOrMeta+Backquote') // and hide it
+      await page.keyboard.type('2')
+      expect(await saved()).toEqual(['a <b>bo12ld</b> &amp; c'])
+
+      await page.keyboard.press('Shift+ArrowLeft')
+      await page.keyboard.press('Shift+ArrowLeft')
+      await page.keyboard.press('ControlOrMeta+Backquote')
+      await page.keyboard.type('3') // over what was selected
+      expect(await saved()).toEqual(['a <b>bo3ld</b> &amp; c'])
+
+      for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowLeft') // inside <b>
+      await page.keyboard.press('ControlOrMeta+Backquote')
+      await page.keyboard.type('4')
+      expect(await saved()).toHaveLength(1)
+      expect((await saved())[0].replace('4', '')).toEqual('a <b>bo3ld</b> &amp; c')
+    })
+  }
+
   test('readonly blocks editing but keeps the text', async ({ page }) => {
     await page.goto('/e2e/fixtures/demo.html')
     await page.evaluate(() =>
