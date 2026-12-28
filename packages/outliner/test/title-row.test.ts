@@ -120,10 +120,10 @@ describe('title row (opt-in via prefs.titleRow)', () => {
     expect(o.getTitle()).toBe('Typed But Not Committed')
     expect(requireTitleRowText(o).textContent).toBe('Typed But Not Committed')
     expect(o.hasChanged()).toBe(true)
-    // The edit must also have handed the caret back, or the outline stays
-    // suspended forever behind a field nobody can even type in.
-    keydown(KEY.down)
-    expect(o.cursor.getLineText()).toBe('a')
+    // The user can still leave the field, and then not come back to it.
+    keydownOn(el, 'Enter')
+    expect(document.activeElement).not.toBe(el)
+    expect(el.getAttribute('contenteditable')).toBe('false')
   })
 
   it('at the root, shows the OPML title', () => {
