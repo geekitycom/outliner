@@ -14,6 +14,11 @@ describe('content security policy', () => {
     expect(csp['script-src']).toEqual(["'self'", "'unsafe-eval'"])
   })
 
+  it('allows remote images over http and https', () => {
+    // Outlines from older tools often have http images.
+    expect(csp['img-src']).toEqual(["'self'", 'data:', 'https:', 'http:'])
+  })
+
   it('denies whatever is not listed', () => {
     expect(csp['default-src']).toEqual(["'none'"])
     // These two do not fall back to default-src.

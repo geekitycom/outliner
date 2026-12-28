@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createOutliner } from '@andrewshell/outliner'
+import { createOutliner, UP } from '@andrewshell/outliner'
 import type { Outliner } from '@andrewshell/outliner'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { createMenuActions } from '../src/actions'
-import { initDocument, openDocument, saveDocument, saveDocumentAs } from '../src/document'
+import {
+  confirmClose,
+  confirmQuit,
+  initDocument,
+  openDocument,
+  saveDocument,
+  saveDocumentAs,
+} from '../src/document'
 
 // document.ts and the library run for real here, against a stand-in for the
 // Rust side: `files` is the disk, `pick` is what the user chooses in the next
@@ -19,6 +26,17 @@ const opml = (line: string) =>
 function called(cmd: string) {
   return calls.filter((call) => call.cmd === cmd).map((call) => call.args)
 }
+
+// Dialog promises settle over several microtasks.
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const dialog = () => document.querySelector('dialog')
+const answer = async (value: string) => {
+  dialog()!.close(value)
+  await settle()
+}
+
+/** Whether Rust would prompt for this window on Cmd-Q or Close Window. */
+const rustDirty = () => called('set_dirty').pop()?.dirty ?? false
 
 function native(cmd: string, args: Record<string, unknown>): unknown {
   calls.push({ cmd, args })
@@ -104,13 +122,6 @@ describe('choosing files through native dialogs', () => {
 })
 
 describe('Run selection', () => {
-  const dialog = () => document.querySelector('dialog')
-  // Dialog promises settle over several microtasks.
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-  const answer = async (value: string) => {
-    dialog()!.close(value)
-    await settle()
-  }
   const ran = () => (globalThis as Record<string, unknown>).ran
   const pressKey = () => {
     const event = new KeyboardEvent('keydown', { metaKey: true, bubbles: true, cancelable: true })
@@ -178,5 +189,214 @@ describe('Run selection', () => {
     await answer('run')
 
     expect(called('set_dirty').pop()).toEqual({ label: 'main', dirty: true })
+  })
+})
+
+describe('telling Rust about unsaved changes', () => {
+  // The cursor starts on "m", where every Reorg command has something to do.
+  const NESTED = `<opml version="2.0"><head><title>T</title><expansionState>1,3</expansionState></head><body>
+    <outline text="p"><outline text="z"/><outline text="m"><outline text="k"/></outline><outline text="a"/></outline>
+    <outline text="q"><outline text="hidden"/></outline>
+  </body></opml>`
+
+  const titleField = () =>
+    outliner.container.querySelector<HTMLElement>('.concord-title-row .concord-text')!
+  const typeTitle = (text: string) => {
+    titleField().focus()
+    titleField().textContent = text
+    titleField().dispatchEvent(new InputEvent('input', { bubbles: true }))
+  }
+  const press = (key: string) =>
+    titleField().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+
+  beforeEach(async () => {
+    files['/docs/a.opml'] = NESTED
+    pick = '/docs/a.opml'
+    await openDocument()
+    outliner.find('m')
+    outliner.clearChanged()
+    await settle()
+    expect(outliner.getLineText()).toBe('m')
+    expect(rustDirty()).toBe(false)
+  })
+
+  it.each([
+    'reorg-move-up',
+    'reorg-move-down',
+    'reorg-move-left',
+    'reorg-move-right',
+    'reorg-toggle-comment',
+    'reorg-delete-line',
+    'reorg-promote',
+    'reorg-demote',
+    'reorg-sort',
+    'collapse',
+    'expand-everything',
+  ])('after the %s menu command', async (id) => {
+    createMenuActions(outliner)[id]()
+    await settle()
+
+    expect(rustDirty()).toBe(true)
+  })
+
+  // Reads the table itself, so a command added later is checked too.
+  it('agrees with the outliner after any menu command', async () => {
+    for (const [id, run] of Object.entries(createMenuActions(outliner))) {
+      pick = '/docs/a.opml'
+      await saveDocument()
+      run()
+      await settle()
+      if (dialog()) await answer('')
+      expect([id, rustDirty()]).toEqual([id, outliner.hasChanged()])
+    }
+  })
+
+  it('after Find opens a collapsed headline', async () => {
+    createMenuActions(outliner).find()
+    dialog()!.querySelector<HTMLInputElement>('input[type=text]')!.value = 'hidden'
+    await answer('ok')
+
+    expect(outliner.getLineText()).toBe('hidden')
+    expect(rustDirty()).toBe(true)
+  })
+
+  it('after a paste, which the library applies later', async () => {
+    outliner.pasteBin.dispatchEvent(new Event('paste', { bubbles: true }))
+    outliner.pasteBin.innerHTML = '<p>one</p><p>two</p>'
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    expect(outliner.toOpml()).toContain('text="two"')
+    expect(rustDirty()).toBe(true)
+  })
+
+  it('after a cut from the Edit menu', async () => {
+    outliner.pasteBin.dispatchEvent(new Event('cut', { bubbles: true }))
+    await settle()
+
+    expect(outliner.toOpml()).not.toContain('text="m"')
+    expect(rustDirty()).toBe(true)
+  })
+
+  it('after bold from code that sends no input event', async () => {
+    outliner.bold()
+    await settle()
+
+    expect(rustDirty()).toBe(true)
+  })
+
+  it('after a drag released outside the outline', async () => {
+    const wrapper = outliner.root.querySelector('.concord-cursor > .concord-wrapper')!
+    wrapper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    wrapper.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true }))
+    document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    await settle()
+
+    expect(outliner.hasChanged()).toBe(true)
+    expect(rustDirty()).toBe(true)
+  })
+
+  it('while a title edit is still being typed, and after Return', async () => {
+    typeTitle('New title')
+    await settle()
+    expect(rustDirty()).toBe(true)
+
+    press('Enter')
+    await settle()
+    expect(outliner.getTitle()).toBe('New title')
+    expect(rustDirty()).toBe(true)
+  })
+
+  it('no longer once a title edit is cancelled', async () => {
+    typeTitle('New title')
+    await settle()
+    press('Escape')
+    await settle()
+
+    expect(outliner.getTitle()).toBe('T')
+    expect(rustDirty()).toBe(false)
+  })
+
+  it('asks before closing on a title edit that is still being typed', async () => {
+    typeTitle('New title')
+    const closing = confirmClose()
+    expect(dialog()).not.toBeNull()
+    await answer('cancel')
+
+    expect(await closing).toBe(false)
+  })
+
+  it('no longer after Save, and undo keeps the state it found', async () => {
+    createMenuActions(outliner)['reorg-delete-line']()
+    await settle()
+    outliner.undo()
+    await settle()
+    expect(rustDirty()).toBe(true)
+
+    await saveDocument()
+    expect(rustDirty()).toBe(false)
+    outliner.undo()
+    await settle()
+    expect(rustDirty()).toBe(false)
+  })
+
+  it("no longer after Don't Save during Quit, even mid-title", async () => {
+    typeTitle('New title')
+    const quitting = confirmQuit()
+    await answer('discard')
+
+    expect(await quitting).toBe(true)
+    expect(rustDirty()).toBe(false)
+  })
+})
+
+describe('an edit made while a save is being written', () => {
+  let finishWrite: (error?: string) => void
+
+  beforeEach(async () => {
+    files['/docs/a.opml'] = opml('one')
+    pick = '/docs/a.opml'
+    await openDocument()
+    mockIPC((cmd, args) => {
+      if (cmd !== 'write_file') return native(cmd, args as Record<string, unknown>)
+      return new Promise((resolve, reject) => {
+        finishWrite = (error) => (error ? reject(error) : resolve(native(cmd, args as Record<string, unknown>)))
+      })
+    })
+    outliner.insert('two')
+    await settle()
+  })
+
+  it('stays unsaved', async () => {
+    const saving = saveDocument()
+    outliner.insert('three')
+    finishWrite()
+    await saving
+    await settle()
+
+    expect(files['/docs/a.opml']).not.toContain('three')
+    expect(rustDirty()).toBe(true)
+  })
+
+  it('is asked about again when the save came from closing', async () => {
+    const closing = confirmClose()
+    await answer('save')
+    outliner.insert('three')
+    finishWrite()
+    await settle()
+
+    expect(dialog()).not.toBeNull()
+    await answer('cancel')
+    expect(await closing).toBe(false)
+  })
+
+  it('counts as unsaved until the write is done', async () => {
+    const saving = saveDocument()
+    outliner.go(UP)
+    await settle()
+    expect(rustDirty()).toBe(true)
+
+    finishWrite()
+    await saving
+    expect(rustDirty()).toBe(false)
   })
 })
