@@ -87,6 +87,15 @@ describe('save()', () => {
     expect(o.toOpml()).toContain('text="a"')
   })
 
+  it('marks it unchanged when only the render mode changed during the request', async () => {
+    const { o, resolve } = saving()
+    const done = o.save('id', '/save')
+    o.setRenderMode(false)
+    resolve(new Response('{}'))
+    await done
+    expect(o.hasChanged()).toBe(false)
+  })
+
   it('leaves the outline changed when it was edited during the request', async () => {
     const { o, posted, resolve } = saving()
     const done = o.save('id', '/save')

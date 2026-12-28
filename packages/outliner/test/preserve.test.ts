@@ -96,6 +96,15 @@ describe('what the outliner does not understand', () => {
     o.redraw()
     expect(saved(o)).toBe(before)
   })
+
+  it('is where it was when an undo goes back past a redraw', () => {
+    const o = mount(RICH)
+    const before = saved(o)
+    o.wipe()
+    o.setRenderMode(false)
+    o.undo()
+    expect(saved(o)).toBe(before)
+  })
 })
 
 describe('in <head>', () => {
