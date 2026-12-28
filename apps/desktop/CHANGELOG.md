@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1](https://github.com/geekitycom/outliner/compare/desktop-v0.2.0...desktop-v0.2.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **desktop:** keep work safe when opening other files or cancelling a quit ([#12](https://github.com/geekitycom/outliner/issues/12)) ([1a18b35](https://github.com/geekitycom/outliner/commit/1a18b353515d933a16fb9202f93dce118deb8d64))
+* **desktop:** limit file access and ask before losing edits ([#9](https://github.com/geekitycom/outliner/issues/9)) ([601a09a](https://github.com/geekitycom/outliner/commit/601a09aa53b909513645f85330833b4be7d58479))
+* **desktop:** stop a window dying mid-prompt from stranding the flow ([b702224](https://github.com/geekitycom/outliner/commit/b7022241c46a974d87cde11e709cd498a48a989a))
+
 ## [0.2.0](https://github.com/geekitycom/outliner/compare/desktop-v0.1.0...desktop-v0.2.0) (2026-08-12)
 
 
