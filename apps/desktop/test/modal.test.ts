@@ -64,6 +64,7 @@ describe('what the Run selection prompt shows', () => {
     ['null', '\0', '\\u{0}'],
     ['Hangul filler, a valid variable name', '\u3164', '\\u{3164}'],
     ['blank Braille pattern', '\u2800', '\\u{2800}'],
+    ['object replacement character', '\ufffc', '\\u{fffc}'],
     ['tag character', '\u{e0041}', '\\u{e0041}'],
     ['variation selector', '\ufe0f', '\\u{fe0f}'],
     ['lone surrogate', '\ud800', '\\u{d800}'],

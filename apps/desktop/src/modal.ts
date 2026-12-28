@@ -137,9 +137,10 @@ export function confirmDiscard(documentName: string): Promise<DiscardChoice> {
 
 // Characters that show nothing, look like a plain space, or change how the text
 // around them is drawn: controls, formatting and bidi characters, unassigned
-// code points, every space but U+0020, and the blank Braille pattern. Combining
-// marks count from three in a row, since a tall pile draws over its neighbors.
-const INVISIBLE = '\\p{C}\\p{DI}\\p{Zl}\\p{Zp}\\u2800\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000'
+// code points, every space but U+0020, the blank Braille pattern, and the object
+// replacement character. Combining marks count from three in a row, since a tall
+// pile draws over its neighbors.
+const INVISIBLE = '\\p{C}\\p{DI}\\p{Zl}\\p{Zp}\\u2800\\ufffc\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000'
 const HIDDEN_RUN = new RegExp(`[ ${INVISIBLE}]+|\\p{M}{3,}`, 'gu')
 const LONGEST_RUN_SHOWN = 8
 // These end a // comment, so what follows one has to look like a new line.
