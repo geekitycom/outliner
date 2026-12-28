@@ -181,9 +181,11 @@ export class TitleRow {
     // class; every one of those paths has to see a row that is no longer
     // editing, or `refresh()` goes on refusing to update the text.
     this.release = null
-    release()
+    // Written before the caret goes back: that can put the focus straight back
+    // on this field, and the edit it begins would take this text as its own.
     this.write()
     this.editTarget = null
+    release()
     // The view may have moved on while the edit held the row still.
     this.refresh()
   }

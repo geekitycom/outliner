@@ -446,6 +446,32 @@ describe('title row (opt-in via prefs.titleRow)', () => {
     expect(el.textContent).toBe('p')
   })
 
+  it('keeps the title when ending the edit puts the focus straight back on the row', () => {
+    const o = mount(opmlTitled('T', '<outline text="a"/>'))
+    o.prefs({ titleRow: true })
+    const field = requireTitleRowText(o)
+    o.setTextMode(true)
+    o.root.querySelector<HTMLElement>('.concord-text')!.focus()
+    o.clearChanged()
+    field.focus()
+    field.textContent = 'New title'
+    // The outline takes the caret back and restores a selection, which in a
+    // browser can move the focus to where that selection is.
+    let bounced = false
+    const bounce = () => {
+      bounced = true
+      field.focus()
+    }
+    document.addEventListener('focusin', bounce, { once: true })
+    field.blur()
+
+    expect(bounced).toBe(true)
+    field.blur() // the bounce began a new edit
+
+    expect(opmlSansTimestamp(o.toOpml())).toContain('<title>New title</title>')
+    expect(o.hasChanged()).toBe(true)
+  })
+
   it('turning the row off mid-edit keeps what was typed', () => {
     const { o, el } = savedMidEdit()
     el.textContent = 'Budget 2027'
