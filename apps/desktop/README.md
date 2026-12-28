@@ -493,6 +493,12 @@ Save although `dirty` is still `true`. A save makes the document dirty while it 
 that is not an edit. If a window that has answered reports an edit, the quit stops as soon as the open prompt is answered:
 exiting would lose that edit, and asking again could go on forever.
 
+A running flow always waits for one window (`Walk::asking`), and only that window can move it on.
+If the window is destroyed before it answers, the `Destroyed` handler tells the flow, which goes on
+to the next one. If its page was reloaded, nothing will answer, so pressing Cmd-Q or Cmd-Shift-W
+again brings that window forward and repeats the prompt. The repeat is marked as one, and a page
+that has seen the first prompt ignores it, so nobody is asked twice.
+
 **9. The Reorg menu binds accelerators that shadow the outliner's own keydown handler — on
 purpose, and this is consistent with design note 3, not a contradiction of it.** `Cmd-U`,
 `Cmd-D`, `Cmd-L`, `Cmd-R`, `Cmd-\`, `Cmd-/`, `Cmd-[`, and `Cmd-]` are all already bound inside

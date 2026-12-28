@@ -144,11 +144,11 @@ struct DirtyWindows(Mutex<HashMap<String, bool>>);
 /// Which multi-window flow, if any, is currently walking windows one at a
 /// time asking about unsaved changes. Nothing but storage: what the states
 /// mean, when one may start, and when it ends all live in `flow.rs`, which
-/// owns the `Flow` type this holds. Every write to this slot is an
+/// owns the `Walk` type this holds. Every write to this slot is an
 /// `Outcome::pending` handed back by `flow::advance` and assigned verbatim
 /// by `run_flow` below — this file never decides what should be in here,
 /// including on the paths where the answer is "the same thing as before".
-struct PendingFlow(Mutex<Option<flow::Flow>>);
+struct PendingFlow(Mutex<Option<flow::Walk>>);
 
 /// A raw AppKit object pointer, made `Send` so it can travel into the
 /// `run_on_main_thread` closures in `group_as_tab`/`tab_group_labels`
@@ -279,7 +279,7 @@ fn run_flow(app: &tauri::AppHandle, input: flow::Input) {
       flow::Step::Forget { label } => {
         app.state::<DirtyWindows>().0.lock().unwrap().remove(&label);
       }
-      flow::Step::Prompt { label, event } => {
+      flow::Step::Prompt { label, event, repeat } => {
         // set_focus() is a plain Rust method (see window/mod.rs in the tauri
         // crate — no #[tauri::command] attribute), called directly here
         // rather than invoked from JS, so it needs no
@@ -324,7 +324,7 @@ fn run_flow(app: &tauri::AppHandle, input: flow::Input) {
         let target = app.get_webview_window(&label);
         observed = flow::deliver_prompt(label, target, |label, window| {
           let _ = window.set_focus();
-          let _ = app.emit_to(label, event, ());
+          let _ = app.emit_to(label, event, repeat);
         });
       }
       flow::Step::Destroy { label } => {
@@ -1257,6 +1257,13 @@ pub fn run() {
         // after itself — so this has to happen here, not in the frontend.
         window.state::<DirtyWindows>().0.lock().unwrap().remove(window.label());
         window.state::<Grants>().0.lock().unwrap().forget_window(window.label());
+        // A flow may be waiting for this window's answer.
+        run_flow(
+          window.app_handle(),
+          flow::Input::Vanished {
+            label: window.label().to_string(),
+          },
+        );
       }
       // The drag-out backstop for assert_tab_bar_visible — see
       // assert_tab_bar_visible_on_focus's doc comment for the full
