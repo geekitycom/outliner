@@ -402,8 +402,10 @@ export class Editor {
 
   saveSelection(): Range | null {
     const range = this.getSelection()
-    if (range) {
-      this.o.state.nodeRanges.set(this.o.op.getCursor()!, range.cloneRange())
+    // No cursor: the headline losing the caret is on its way out of the page.
+    const cursor = this.o.op.getCursor()
+    if (range && cursor) {
+      this.o.state.nodeRanges.set(cursor, range.cloneRange())
     }
     return range
   }

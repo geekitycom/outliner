@@ -215,11 +215,11 @@ export class Op {
 
   /** Everything in a snapshot that a save would write. */
   private saved({ tree }: Snapshot): string {
-    const expanded = allNodes(tree).map(
-      (n) => childNodes(n).length > 0 && !n.classList.contains('collapsed'),
-    )
     const top = Array.from(tree.children) as HTMLLIElement[]
-    return top.map((n) => this.o.editor.opmlLine(n, new Map())).join('') + expanded.join()
+    const { opml, body } = this.o.state.declarations
+    const { scope } = startTag('body', body, startTag('opml', opml).scope)
+    const headlines = top.map((n) => this.o.editor.opmlLine(n, scope)).join('')
+    return headlines + this.expansionState(top)
   }
 
   /**
@@ -1481,6 +1481,21 @@ export class Op {
     return ct
   }
 
+  /** `<head><expansionState>`: which headlines are expanded, counting those in sight. */
+  private expansionState(top: HTMLLIElement[]): string {
+    const expanded: number[] = []
+    let nodeId = 1
+    const visit = (node: HTMLLIElement) => {
+      const id = nodeId++
+      const subs = this.documentSubs(node)
+      if (node.classList.contains('collapsed') || subs.length === 0) return
+      expanded.push(id)
+      subs.forEach(visit)
+    }
+    top.forEach(visit)
+    return expanded.join(',')
+  }
+
   outlineToXml(ownerName?: string, ownerEmail?: string, ownerId?: string): string {
     // Serialize the complete document, not whatever's currently hoisted into
     // view — see `documentSubs`. This is what stops a Save made while hoisted
@@ -1495,17 +1510,7 @@ export class Op {
     if (ownerId) head['ownerId'] = ownerId
     head['dateModified'] = new Date().toUTCString()
 
-    const expansionStates: number[] = []
-    let nodeId = 1
-    const visit = (node: HTMLLIElement) => {
-      const id = nodeId++
-      const subs = this.documentSubs(node)
-      if (node.classList.contains('collapsed') || subs.length === 0) return
-      expansionStates.push(id)
-      subs.forEach(visit)
-    }
-    this.documentSubs(null).forEach(visit)
-    head['expansionState'] = expansionStates.join(',')
+    head['expansionState'] = this.expansionState(this.documentSubs(null))
     head['lastCursor'] = String(this.saveCursor())
 
     let opml = ''
