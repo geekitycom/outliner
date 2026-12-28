@@ -67,6 +67,7 @@ export const KEY = {
   x: 88,
   z: 90,
   comma: 188,
+  slash: 191,
   leftBracket: 219,
   rightBracket: 221,
 } as const
@@ -104,11 +105,9 @@ export function keydown(
 /**
  * How many headlines the outline is showing, counted straight from the DOM.
  *
- * Deliberately not `bodyTree(o.toOpml()).length`: `toOpml()` flushes a
- * title-row edit that is still open (`TitleRow.flush()`, so Cmd-S saves what is
- * on screen), and flushing releases the row's claim on the caret. A test that
- * measured the outline this way while the row was mid-edit would dismantle the
- * very suspension it was trying to observe.
+ * Deliberately not `bodyTree(o.toOpml()).length`: `toOpml()` writes a title-row
+ * edit that is still open into the document (`TitleRow.flush()`, so Cmd-S saves
+ * what is on screen), and measuring the outline should not change it.
  */
 export function headlineCount(o: Outliner): number {
   return o.root.querySelectorAll('.concord-node').length

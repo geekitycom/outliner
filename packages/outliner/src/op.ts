@@ -6,6 +6,7 @@ import { UP, DOWN, LEFT, RIGHT, FLATUP, FLATDOWN, COMPUTED_HEAD_FIELDS } from '.
 import { NodeAttributes } from './attributes'
 import { NodeRef } from './noderef'
 import { escapeXml } from './util'
+import { encodeQuotes, isAllowedUrl } from './markup'
 import { claim, drop, place } from './caret'
 import {
   childNodes,
@@ -14,6 +15,7 @@ import {
   nodeParents,
   nextNode,
   prevNode,
+  splitHtml,
   textOf,
 } from './dom'
 
@@ -29,13 +31,13 @@ function firstNodeParent(el: Element): HTMLLIElement | null {
  * exactly where it was in the real tree (only its children are moved), so
  * finding it again after de-hoisting requires no bookkeeping beyond this
  * reference. `stash` holds the direct children `root` had *before* this
- * hoist, detached but otherwise untouched (never round-tripped through
+ * hoist, off the page but otherwise untouched (never round-tripped through
  * OPML), so collapsed state, cursor markers, and any DOM the caller is
  * holding onto all survive intact.
  */
 interface HoistFrame {
   node: HTMLLIElement
-  stash: DocumentFragment
+  stash: HTMLOListElement
 }
 
 /** The remembered parameters of the last `find()`, so `findAgain()` can repeat it. */
@@ -161,6 +163,7 @@ export class Op {
 
   markChanged(): boolean {
     this.o.state.changed = true
+    this.o.state.revision++
     if (!this.inTextMode()) {
       this.root
         .querySelectorAll('.concord-node.dirty')
@@ -189,8 +192,12 @@ export class Op {
       const range = getConcordRange()
       if (range) beforeRange = range.cloneRange()
     }
-    if (this.o.state.change) {
-      this.root.replaceChildren(...this.o.state.change)
+    const restored = this.o.state.change
+    if (restored) {
+      const changed =
+        restored.length !== stateBefore.length ||
+        restored.some((el, i) => !el.isEqualNode(stateBefore[i]))
+      this.root.replaceChildren(...restored)
       this.setTextMode(this.o.state.changeTextMode)
       if (this.inTextMode()) {
         this.focusCursor()
@@ -200,6 +207,7 @@ export class Op {
       this.o.state.change = stateBefore
       this.o.state.changeTextMode = textModeBefore
       this.o.state.changeRange = beforeRange
+      if (changed) this.markChanged()
       // Defensive: undo() restores root's children, which -- while hoisted
       // -- are the hoisted headline's own children, not its text. The title
       // row's text isn't reachable through this snapshot today, but refresh
@@ -245,12 +253,9 @@ export class Op {
     // which is true of every childless headline, so a click on any leaf used
     // to announce an expansion that could not possibly have happened.
     //
-    // Nothing downstream wanted the unconditional version. This method already
-    // skipped `markChanged()` on the same early return, so a no-op expand was
-    // never a document change; the desktop app's `opExpand` handler
-    // (apps/desktop/src/document.ts) only re-syncs the title bar from the
-    // changed flag, so it was doing nothing on those firings anyway. The
-    // callback now means what its name says: a headline expanded.
+    // This method also skips `markChanged()` on the same early return, so a
+    // no-op expand was never a document change. The callback now means what its
+    // name says: a headline expanded.
     if (!node.classList.contains('collapsed')) return
     if (triggerCallbacks) this.o.fireCallback('opExpand', this.setCursorContext(node))
     node.classList.remove('collapsed')
@@ -417,14 +422,13 @@ export class Op {
   // the hoisted node's children, so the node's subs become the top level.
   // Hoists nest (a stack). Critically, this is done by moving the live DOM
   // nodes aside, not by round-tripping through OPML — that would lose
-  // expansion state and cursor position, and (more importantly) any code that
-  // serializes while hoisted must still see the *complete* document. See
-  // `withFullTree` below, which every OPML/title/header reader is expected to
-  // run through.
+  // expansion state and cursor position. Any code that serializes while hoisted
+  // must still see the *complete* document, so it walks `documentSubs` below
+  // instead of the DOM.
 
-  /** Move root's current children into a detached fragment and pull `node`'s children up into root. Pure DOM — no cursor/callback side effects. */
+  /** Move root's current children into a detached list and pull `node`'s children up into root. Pure DOM — no cursor/callback side effects. */
   private applyHoist(node: HTMLLIElement): HoistFrame {
-    const stash = document.createDocumentFragment()
+    const stash = document.createElement('ol')
     while (this.root.firstChild) stash.appendChild(this.root.firstChild)
     const ol = childOl(node, true)!
     while (ol.firstChild) this.root.appendChild(ol.firstChild)
@@ -436,31 +440,32 @@ export class Op {
     const ol = childOl(frame.node, true)!
     ol.replaceChildren()
     while (this.root.firstChild) ol.appendChild(this.root.firstChild)
-    this.root.appendChild(frame.stash)
+    while (frame.stash.firstChild) this.root.appendChild(frame.stash.firstChild)
   }
 
   /**
-   * Temporarily restore the real, complete tree (unwinding every hoist level
-   * in the stack) so `fn` can read/serialize the full document, then
-   * re-apply the same hoists (in the same order, against whatever `fn` may
-   * have left behind) before returning. Edits `fn` makes are structural DOM
-   * edits against `root`, so they are naturally preserved through the
-   * unwind/reapply — nothing is round-tripped through OPML here.
+   * A headline's subs, or the outline's top level for null, in the complete
+   * document: wherever the hoists in force have put them.
    *
-   * This is what guarantees `outlineToXml()` (and anything built on it)
-   * returns the complete document no matter how deep the hoist stack is.
+   * Serializers read through this rather than putting the tree back together
+   * first, because moving a headline in the DOM takes the caret out of it. An
+   * autosave would then drop the user's next keystrokes.
    */
-  private withFullTree<T>(fn: () => T): T {
-    if (this.hoistStack.length === 0) return fn()
-    const frames = this.hoistStack
-    for (let i = frames.length - 1; i >= 0; i--) this.undoHoist(frames[i])
-    try {
-      return fn()
-    } finally {
-      for (let i = 0; i < frames.length; i++) {
-        frames[i] = this.applyHoist(frames[i].node)
-      }
+  documentSubs(node: HTMLLIElement | null): HTMLLIElement[] {
+    const level = node ? this.hoistStack.findIndex((frame) => frame.node === node) + 1 : 0
+    if (node && level === 0) return childNodes(node)
+    return childNodes(this.hoistStack[level]?.stash ?? this.root)
+  }
+
+  /** Every headline of the complete document, from top to bottom. */
+  private documentNodes(): HTMLLIElement[] {
+    const nodes: HTMLLIElement[] = []
+    const add = (node: HTMLLIElement) => {
+      nodes.push(node)
+      this.documentSubs(node).forEach(add)
     }
+    this.documentSubs(null).forEach(add)
+    return nodes
   }
 
   /** Hoist to the cursor. False if there is no cursor, or it has no subs. */
@@ -667,8 +672,9 @@ export class Op {
     this.execFormat('strikeThrough')
   }
 
+  /** Link the selection to `url`, unless a click on it would be refused. */
   link(url: string): void {
-    if (!this.inTextMode()) return
+    if (!this.inTextMode() || !isAllowedUrl('link', url)) return
     if (!this.o.eventsEnabled()) {
       this.o.onResume(() => this.link(url))
       return
@@ -676,7 +682,7 @@ export class Op {
     if (!getConcordRange()) this.o.editor.restoreSelection()
     if (getConcordRange()) {
       this.saveState()
-      document.execCommand('createLink', false, url)
+      document.execCommand('createLink', false, encodeQuotes(url))
       this.markChanged()
     }
   }
@@ -686,10 +692,7 @@ export class Op {
   getLineText(): string | null {
     const node = this.getCursor()
     if (!node) return null
-    let text = textOf(node)?.innerHTML ?? ''
-    const m = text.match(/^(.+)<br>\s*$/)
-    if (m) text = m[1]
-    return this.o.editor.unescape(text)
+    return this.o.editor.lineText(node)
   }
 
   setLineText(text: string): boolean {
@@ -699,6 +702,21 @@ export class Op {
     const t = textOf(node)
     if (t) t.innerHTML = this.o.editor.escape(text)
     return true
+  }
+
+  /** Move what follows the caret into a new headline below. One undo reverts it. */
+  splitLine(): void {
+    const cursor = this.getCursor()
+    const text = cursor ? textOf(cursor) : null
+    const range = getConcordRange()
+    if (!text || !range || !text.contains(range.endContainer)) return
+    this.saveState()
+    const unsplit = this.o.state.change
+    const { editor } = this.o
+    const [left, right] = splitHtml(text, range).map((html) => editor.savedText(html))
+    text.innerHTML = editor.escape(left)
+    this.insert(right, DOWN)
+    this.o.state.change = unsplit
   }
 
   getRenderMode(): boolean {
@@ -858,6 +876,8 @@ export class Op {
 
   // --- insertion ------------------------------------------------------------
 
+  /** @param flInsertRawHtml Trusted HTML only: `insertText` goes into the page
+   *    as is, and any script in it runs. See `Outliner.insert`. */
   insert(insertText: string, insertDirection: Direction = DOWN, flInsertRawHtml?: boolean): HTMLLIElement {
     this.saveState()
     const cursor = this.getCursor()!
@@ -897,11 +917,11 @@ export class Op {
   }
 
   insertImage(url: string): void {
-    if (this.inTextMode()) {
-      document.execCommand('insertImage', false, url)
-    } else {
-      this.insert('<img src="' + url + '">', DOWN, true)
-    }
+    const src = encodeQuotes(url)
+    const markup = `<img src="${src}">`
+    if (!this.inTextMode()) this.insert(markup, DOWN)
+    else if (isAllowedUrl('image', src)) document.execCommand('insertImage', false, src)
+    else document.execCommand('insertText', false, markup)
   }
 
   insertText(text: string): void {
@@ -913,7 +933,7 @@ export class Op {
     let lastNode: HTMLLIElement | null = null
     let parent: HTMLLIElement | null = null
     const parents: Record<number, HTMLLIElement> = {}
-    const lines = text.split('\n')
+    const lines = text.split(/\r\n|[\n\r\u2028\u2029]/)
     let workflowy = true
     let workflowyParent: HTMLLIElement | null = null
 
@@ -932,7 +952,7 @@ export class Op {
       ) {
         startingLine = firstLineWithContent + 2
         workflowyParent = editor.makeNode()
-        textOf(workflowyParent)!.innerHTML = lines[firstLineWithContent]
+        textOf(workflowyParent)!.innerHTML = editor.escape(lines[firstLineWithContent])
       }
     }
     for (let i = startingLine; i < lines.length; i++) {
@@ -1307,30 +1327,28 @@ export class Op {
 
   // --- redraw & misc --------------------------------------------------------
 
+  /** Rebuild every headline, keeping the hoists, the cursor and an open
+   *  title-row edit on the headlines they were on. */
   redraw(): void {
-    const visible = Array.from(
-      this.root.querySelectorAll('.concord-node'),
-    ).filter((n) => (n as HTMLElement).offsetParent !== null || n.isConnected)
-    let cursorIndex = 1
-    let ct = 1
-    for (const n of visible) {
-      if (n.classList.contains('concord-cursor')) {
-        cursorIndex = ct
-        break
-      }
-      ct++
-    }
+    const before = this.documentNodes()
+    const cursor = this.getCursor()
+    const hoisted = this.hoistStack.map((frame) => frame.node)
+    // Through toOpml(), which settles a title-row edit: the headline it may be
+    // renaming is about to be replaced.
+    const xml = this.o.toOpml()
     const wasChanged = this.changed()
-    this.xmlToOutline(this.outlineToXml())
-    const visible2 = Array.from(this.root.querySelectorAll('.concord-node'))
-    ct = 1
-    for (const n of visible2) {
-      if (cursorIndex === ct) {
-        this.setCursor(n as HTMLLIElement)
-        break
-      }
-      ct++
-    }
+    this.xmlToOutline(xml)
+    const after = this.documentNodes()
+    const rebuilt = (node: HTMLLIElement): HTMLLIElement | undefined => after[before.indexOf(node)]
+    // OPML does not say what is expanded inside a collapsed headline, which may be
+    // the one the view is hoisted into.
+    after.forEach((node, i) => {
+      node.classList.toggle('collapsed', before[i].classList.contains('collapsed'))
+    })
+    for (const node of hoisted) this.hoistStack.push(this.applyHoist(rebuilt(node)!))
+    this.o.retargetTitleRow(rebuilt)
+    const at = (cursor && rebuilt(cursor)) ?? childNodes(this.root)[0]
+    if (at) this.setCursor(at)
     if (wasChanged) this.markChanged()
   }
 
@@ -1390,26 +1408,19 @@ export class Op {
   }
 
   outlineToText(): string {
-    // Same rule as `outlineToXml()` above, and for the same reason: a
-    // serializer owes the caller the *complete* document, not whatever subtree
-    // happens to be hoisted into view. Without `withFullTree` this walked
-    // `root`'s children directly, so while hoisted the displaced parts of the
-    // tree — held as detached DOM by `applyHoist` — were simply unreachable
-    // and a "save as text" made from a hoisted view wrote out only the hoisted
-    // subtree, silently truncating the file. Worse, it disagreed with
-    // `outlineToXml()` on the same document at the same moment: two public
-    // serializers, two different answers. `find()` deliberately stays on the
-    // other side of this line (it searches only the hoisted view, because the
-    // user narrowed focus on purpose) — serializers do not.
-    return this.withFullTree(() => {
-      let text = ''
-      for (const n of childNodes(this.root)) text += this.o.editor.textLine(n)
-      return text
-    })
+    // Same rule as `outlineToXml()` below: a serializer owes the caller the
+    // *complete* document, not whatever subtree happens to be hoisted into view.
+    // `find()` deliberately stays on the other side of this line (it searches
+    // only the hoisted view, because the user narrowed focus on purpose).
+    let text = ''
+    for (const n of this.documentSubs(null)) text += this.o.editor.textLine(n)
+    return text
   }
 
-  saveCursor(): number {
-    let cursor = this.getCursor()
+  /** How many visible headlines come before the cursor in the complete document.
+   *  While hoisted, the cursor there is the outermost hoisted headline. */
+  private saveCursor(): number {
+    let cursor = this.hoistStack[0]?.node ?? this.getCursor()
     let ct = 0
     while (cursor) {
       const prev = this._walk_up(cursor)
@@ -1422,63 +1433,61 @@ export class Op {
   }
 
   outlineToXml(ownerName?: string, ownerEmail?: string, ownerId?: string): string {
-    // Serialize against the complete document, not whatever's currently
-    // hoisted into view — see `withFullTree`. This is what stops a Save made
-    // while hoisted from writing out only the hoisted subtree.
-    return this.withFullTree(() => {
-      // getHeaders() is always the clean authored map -- 'title' included,
-      // computed fields never -- so the three computed fields below are
-      // simply appended, never overwriting anything a user actually wrote.
-      const head: OpmlHeaders = this.getHeaders()
-      if (ownerName) head['ownerName'] = ownerName
-      if (ownerEmail) head['ownerEmail'] = ownerEmail
-      if (ownerId) head['ownerId'] = ownerId
-      head['dateModified'] = new Date().toUTCString()
+    // Serialize the complete document, not whatever's currently hoisted into
+    // view — see `documentSubs`. This is what stops a Save made while hoisted
+    // from writing out only the hoisted subtree.
+    //
+    // getHeaders() is always the clean authored map -- 'title' included,
+    // computed fields never -- so the three computed fields below are
+    // simply appended, never overwriting anything a user actually wrote.
+    const head: OpmlHeaders = this.getHeaders()
+    if (ownerName) head['ownerName'] = ownerName
+    if (ownerEmail) head['ownerEmail'] = ownerEmail
+    if (ownerId) head['ownerId'] = ownerId
+    head['dateModified'] = new Date().toUTCString()
 
-      const expansionStates: number[] = []
-      let nodeId = 1
-      let cursor: HTMLLIElement | null = this.root.querySelector('.concord-node')
-      while (cursor) {
-        if (!cursor.classList.contains('collapsed') && childNodes(cursor).length > 0) {
-          expansionStates.push(nodeId)
-        }
-        nodeId++
-        let next: HTMLLIElement | null = null
-        if (!cursor.classList.contains('collapsed')) next = childNodes(cursor)[0] ?? null
-        if (!next) next = this._walk_down(cursor)
-        cursor = next
-      }
-      head['expansionState'] = expansionStates.join(',')
-      head['lastCursor'] = String(this.saveCursor())
+    const expansionStates: number[] = []
+    let nodeId = 1
+    const visit = (node: HTMLLIElement) => {
+      const id = nodeId++
+      const subs = this.documentSubs(node)
+      if (node.classList.contains('collapsed') || subs.length === 0) return
+      expansionStates.push(id)
+      subs.forEach(visit)
+    }
+    this.documentSubs(null).forEach(visit)
+    head['expansionState'] = expansionStates.join(',')
+    head['lastCursor'] = String(this.saveCursor())
 
-      let opml = ''
-      let indent = 0
-      const add = (s: string) => {
-        opml += '\t'.repeat(indent) + s + '\n'
+    let opml = ''
+    let indent = 0
+    const add = (s: string) => {
+      opml += '\t'.repeat(indent) + s + '\n'
+    }
+    add('<?xml version="1.0"?>')
+    add('<opml version="2.0">')
+    indent++
+    add('<head>')
+    indent++
+    for (const name of Object.keys(head)) {
+      if (head[name] !== undefined) {
+        add('<' + name + '>' + escapeXml(head[name]) + '</' + name + '>')
       }
-      add('<?xml version="1.0"?>')
-      add('<opml version="2.0">')
-      indent++
-      add('<head>')
-      indent++
-      for (const name of Object.keys(head)) {
-        if (head[name] !== undefined) {
-          add('<' + name + '>' + escapeXml(head[name]) + '</' + name + '>')
-        }
-      }
-      indent--
-      add('</head>')
-      add('<body>')
-      indent++
-      for (const n of childNodes(this.root)) opml += this.o.editor.opmlLine(n, indent)
-      indent--
-      add('</body>')
-      indent--
-      add('</opml>')
-      return opml
-    })
+    }
+    indent--
+    add('</head>')
+    add('<body>')
+    indent++
+    for (const n of this.documentSubs(null)) opml += this.o.editor.opmlLine(n, indent)
+    indent--
+    add('</body>')
+    indent--
+    add('</opml>')
+    return opml
   }
 
+  /** @param flInsertRawHtml Trusted HTML only: headline text goes into the page
+   *    as is, and any script in it runs. See `Outliner.loadOpml`. */
   xmlToOutline(
     xmlText: string | Document,
     flSetFocus = true,

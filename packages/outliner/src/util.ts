@@ -7,22 +7,20 @@ const XML_CHAR_MAP: Record<string, string> = {
   '"': '&quot;',
 }
 
+/** Everything outside XML 1.0's `Char`, lone surrogates included. Not even an
+ *  escape makes these legal: a parser rejects the whole document. */
+const XML_FORBIDDEN = /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu
+
 export function escapeXml(input: unknown): string {
   let s = String(input)
-  s = s.replace(/\u00A0/g, ' ')
+  s = s.replace(XML_FORBIDDEN, '').replace(/\u00A0/g, ' ')
   return s.replace(/[<>&"]/g, (ch) => XML_CHAR_MAP[ch])
 }
 
-/** 1-based substring (mirrors the original `stringMid`). */
-export function stringMid(s: string, ix: number, len: number): string {
-  return s.substr(ix - 1, len)
-}
-
-/** Delete `ct` characters starting at 1-based index `ix`. */
-export function stringDelete(s: string, ix: number, ct: number): string {
-  const start = ix - 1
-  const end = ix + ct - 1
-  return s.substr(0, start) + s.substr(end)
+/** Escape for an XML attribute. Tabs and line breaks need references there: a
+ *  parser reads bare ones back as spaces. */
+export function escapeXmlAttribute(input: unknown): string {
+  return escapeXml(input).replace(/[\t\n\r]/g, (c) => `&#${c.charCodeAt(0)};`)
 }
 
 export function beep(): void {

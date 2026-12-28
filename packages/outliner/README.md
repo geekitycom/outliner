@@ -186,6 +186,46 @@ render-mode toggle, undo, cut/copy/paste, OPML import/export, attributes, header
 title, find/find-again, `visitAll`/`visitToSummit`, and remote `open`/`save`
 (now `fetch`-based).
 
+### Untrusted outlines
+
+Headline text is treated as untrusted, however it arrives: `loadOpml()`,
+`open()`, `insertXml()`, `insert()`, `insertText()`, `setLineText()`, a paste, or
+the title row. With render mode on (the default) this inline markup is rendered:
+
+| Tag | Attributes | URLs |
+| --- | --- | --- |
+| `b` `strong` `i` `em` `strike` `del` | none | |
+| `a` | `href` `target` `rel` `class` `title` | relative, `http:`, `https:`, `mailto:`, `tel:`, `sms:`, `ftp:` |
+| `img` | `src` `alt` `width` `height` `border` `align` `hspace` `vspace` `class` `title` | relative, `http:`, `https:`, `blob:`, `data:` for PNG, JPEG, GIF, WebP, AVIF and BMP |
+
+A tag with anything else on it stays in the headline as visible text. It is not
+stripped down to the allowed parts, because the outline is saved from what is on
+screen, and anything stripped would be missing from the saved file. For the same
+reason, a tag is also shown as text if rendering it would lose something, such as
+a repeated attribute or a `"` inside an attribute value. A `class` that starts with one of
+the outliner's own class names (`concord-node`, `selected`), in any case, is refused too.
+
+Clicking a link opens it only if its URL is one the table allows, in a new tab
+that has no `window.opener`. `link()` ignores any other URL, and `insertImage()`
+inserts the markup as text. The rules live in `src/markup.ts`.
+
+Two features run code on purpose. Do not expose them to outlines you do not trust:
+
+- **`rawHtml`**, the last argument of `loadOpml()` and `insert()`, is for trusted
+  HTML only. It assigns headline text to `innerHTML` as is, so any script in it
+  runs with your page's privileges. Use it only for HTML your app wrote itself.
+- **`runSelection()`** passes the cursor headline to `eval()`. It is a Concord
+  feature and it is **bound to Cmd-/ and Ctrl-/ by default**. If your users open
+  outlines from other people, turn the key off:
+
+  ```ts
+  outliner.setCallbacks({
+    opKeystroke: (event) => {
+      if (event.keystroke === 'run-selection') event.captured = true
+    },
+  })
+  ```
+
 ### Expanding and collapsing
 
 `expand()`/`collapse()` act on the cursor headline. The bulk forms act on more
@@ -234,7 +274,18 @@ view operations act on the hoisted view*; `find()` is the deliberate exception
 in the other direction (see Finding below). `expandToLevel()` also nests
 correctly: it always operates on
 whatever's currently at the top of the view (the real root, or the hoisted
-node), the same as `expand()`/`collapse()` do.
+node), the same as `expand()`/`collapse()` do. Toggling render mode keeps the
+hoist and the cursor where they are.
+
+### Saving
+
+`await outliner.save(id, url)` posts the document to your server as form fields
+`id` and `opml`, if it has unsaved changes. It never moves the caret, so it is
+safe to call from an autosave timer. `hasChanged()` turns `false` only when the
+server answers with a 2xx status and nothing was edited while the request was
+out. After any other status the document still counts as unsaved, and `save()`
+returns the server's JSON answer so you can read the error in it. A request that
+gets no answer rejects.
 
 ### Head data
 
@@ -294,30 +345,36 @@ currently looking at":
   first.
 
 It's editable in both states: click it (or Tab into it) to start editing;
-**Enter or blur commits, Esc cancels** and restores the previous text.
+**Enter or blur commits, Esc cancels** and restores the text from before the
+edit began, even if a save wrote part of the edit into the document (see below).
+In that case Esc also changes the document back and marks it changed.
 Committing at the root calls `setTitle()`; committing while hoisted renames
 the hoisted headline in place (and marks the document changed, like any
 other edit) — the rename survives `deHoist()`/`deHoistAll()`.
 
 **Serializing settles an edit that's still open.** `toOpml()` and `toText()`
-both commit whatever is in the row before they walk the tree, so a save taken
-straight from the field — Cmd-S without leaving it first — writes what's on
+both write whatever is in the row into the document before they walk the tree,
+so a save taken straight from the field — Cmd-S without leaving it first — writes what's on
 screen rather than the previous text. This matters most while hoisted, where
 the row is editing a *headline*: `toText()` doesn't emit the document title at
 all, so at the root a stale read is invisible, but hoisted it would write out
-body content one rename out of date. The **readers do not** do this:
-`getTitle()` and `getHeaders()` stay side-effect-free and can report a value
-the row has since been typed over. That's deliberate — committing marks the
-document changed and hands the caret back out of the field, and a getter that
-moved the caret merely by being asked a question is the bug `docs/adr/0001`
-exists to prevent.
+body content one rename out of date. The edit stays open and the caret stays in
+the field, so whatever is typed next is saved too. The **readers do not** settle
+anything: `getTitle()`, `getHeaders()` and `hasChanged()` stay side-effect-free
+and can report a value the row has since been typed over. That's deliberate:
+settling an edit changes the document, which a getter must not do.
+
+Hoisting, de-hoisting or toggling render mode mid-edit leaves the edit open, so
+the row goes on showing what is being typed, and commits it to the text it began
+on. The row then shows what the view has moved to. Turning the row off mid-edit
+commits the edit too.
 
 With `prefs: { readonly: true }` the row **cannot be typed into at all** — not
 merely "typing is discarded on commit" — matching the outline below it, and
 whether readonly was set at construction or flipped later with
 `setReadonly()`. Turning readonly on while the row is mid-edit **abandons**
-that edit and restores the previous text: keeping it would perform the very
-document change readonly exists to forbid. (This is the one place the row
+that edit and restores the text the document holds: keeping it would perform the
+very document change readonly exists to forbid. (This is the one place the row
 does *not* settle an interrupted edit as a commit.)
 
 It is **deliberately outside the outline's cursor model** — arrow keys never
@@ -409,9 +466,8 @@ Three behaviors worth knowing:
   changed — the same rule `expand()` and the bulk expand/collapse operations
   follow (see Expanding and collapsing above). A search that matches nothing
   never marks the document changed, whether or not it wrapped.
-- **Hoisting narrows what's searched.** Like `outlineToXml()`, `find()` walks
-  from `root`; unlike `outlineToXml()`, it does *not* go through
-  `withFullTree()` first. While hoisted, the displaced parts of the document
+- **Hoisting narrows what's searched.** Unlike `toOpml()`, `find()` only
+  walks what is under `root`. While hoisted, the displaced parts of the document
   are detached DOM (see Hoisting above) and simply unreachable from `root`, so
   `find()`/`findAgain()` only search the current hoisted view — consistent
   with the user having deliberately narrowed focus — and can never land the
@@ -481,6 +537,7 @@ verifiable method-for-method; the public `Outliner` facade is the modern surface
 | `op.ts` | operations (cursor movement, edit, reorg, OPML I/O, undo) — from `ConcordOp` |
 | `editor.ts` | DOM build/serialize, selection, drag, paste — from `ConcordEditor` |
 | `events.ts` | pointer/paste/drag wiring via native event delegation — from `ConcordEvents` |
+| `markup.ts` | which inline markup and URLs in headline text are rendered (see Untrusted outlines) |
 | `keyboard.ts` | the global keydown command switch |
 | `attributes.ts` / `noderef.ts` | per-node OPML attributes; the callback node handle |
 | `script.ts` | comment nodes |

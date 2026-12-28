@@ -9,7 +9,6 @@ import {
   childOl,
   getNodeAttributes,
   nodeParents,
-  textOf,
 } from './dom'
 
 export class NodeRef implements NodeRefApi {
@@ -23,10 +22,7 @@ export class NodeRef implements NodeRefApi {
   }
 
   getLineText(): string {
-    let text = textOf(this.element)?.innerHTML ?? ''
-    const m = text.match(/^(.+)<br>\s*$/)
-    if (m) text = m[1]
-    return this.o.editor.unescape(text)
+    return this.o.editor.lineText(this.element)
   }
 
   level(): number {

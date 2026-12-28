@@ -1,24 +1,11 @@
 // Global keydown command dispatch. Ported from the document keydown handler in
 // the original concord.js IIFE.
-import { getKeystroke, beep, stringMid, stringDelete } from './util'
+import { getKeystroke, beep } from './util'
 import { UP, DOWN, LEFT, RIGHT, IS_MOBILE } from './constants'
 import { outlinerForRoot } from './runtime'
 import { owner } from './caret'
 import { iconHtml } from './icons'
-import { textOf } from './dom'
 import type { KeystrokeEvent } from './types'
-
-function caretPosition(node: Element): number {
-  const sel = window.getSelection()
-  if (!sel || sel.rangeCount === 0) return 0
-  const range = sel.getRangeAt(0)
-  const pre = range.cloneRange()
-  pre.selectNodeContents(node)
-  pre.setEnd(range.endContainer, range.endOffset)
-  const tmp = document.createElement('div')
-  tmp.appendChild(pre.cloneContents())
-  return tmp.innerHTML.length
-}
 
 export function handleKeydown(event: KeyboardEvent): void {
   // The whole gate, in one question: keystrokes are outline commands only while
@@ -182,16 +169,7 @@ export function handleKeydown(event: KeyboardEvent): void {
     case 'meta-return':
       if (op.inTextMode()) {
         if (op.countSubs() === 0) {
-          const cursor = op.getCursor()
-          const text = cursor ? textOf(cursor) : null
-          if (text) {
-            const ixcaret = caretPosition(text)
-            const linetext = op.getLineText() ?? ''
-            const leftString = stringMid(linetext, 1, ixcaret)
-            const rightString = stringDelete(linetext, 1, ixcaret)
-            op.setLineText(leftString)
-            op.insert(rightString, DOWN)
-          }
+          op.splitLine()
         } else {
           console.log("Can't split this headline because it has subs.")
           beep()

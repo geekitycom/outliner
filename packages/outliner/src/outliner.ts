@@ -33,6 +33,8 @@ export interface InstanceState {
   headers: OpmlHeaders
   renderMode?: boolean
   changed: boolean
+  /** Goes up on every change, so a save can tell whether there were any since. */
+  revision: number
   change: HTMLElement[] | null
   changeTextMode: boolean
   changeRange?: Range
@@ -109,6 +111,7 @@ export class Outliner {
       headers: { title: '' },
       renderMode: undefined,
       changed: false,
+      revision: 0,
       change: null,
       changeTextMode: false,
       changeRange: undefined,
@@ -252,6 +255,11 @@ export class Outliner {
     this.titleRowCtl.refresh()
   }
 
+  /** Keep an open title-row edit on its headline when a redraw replaces it. */
+  retargetTitleRow(rebuilt: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
+    this.titleRowCtl.retarget(rebuilt)
+  }
+
   /** Subscribe to authored head-data changes (see `fireHeadChange`). Internal
    *  composition mechanism, not part of the public API -- library consumers
    *  should set `OutlinerCallbacks.opHeadChange` instead, which fires
@@ -340,7 +348,7 @@ export class Outliner {
       }
       this.titleRowCtl.refresh()
     } else {
-      this.titleRowCtl.abortEdit()
+      this.titleRowCtl.endEdit()
       this.titleRowCtl.element.remove()
     }
   }
@@ -398,6 +406,14 @@ export class Outliner {
 
   // --- content I/O ----------------------------------------------------------
 
+  /**
+   * Load an OPML document, replacing the outline.
+   *
+   * Headline text is treated as untrusted (see markup.ts) unless `rawHtml` is
+   * true. **Pass `rawHtml` only for a document your app wrote itself**: every
+   * headline is then assigned to `innerHTML` as is, so any script in it runs
+   * with your page's privileges.
+   */
   loadOpml(opml: string | Document, setFocus = true, rawHtml = false): void {
     // Discard -- never commit -- a title-row edit still in progress. The edit
     // belongs to the document being replaced, so committing it writes one
@@ -430,13 +446,14 @@ export class Outliner {
   //
   // A *getter* deliberately does not — `getTitle()`/`getHeaders()` stay
   // side-effect-free even though they too can read a stale-looking value
-  // mid-edit. Flushing commits the edit, marks the document changed and hands
-  // the caret back out of the field, so a getter that flushed would move the
-  // caret as a side effect of being asked a question. That is exactly the
-  // anti-pattern docs/adr/0001 exists to remove (`getFocusRoot()` used to
-  // steal the caret merely by being called). A caller who wants the pending
+  // mid-edit. Flushing writes the text into the document, marks it changed and
+  // fires `opHeadChange`, so a getter that flushed would change the document as
+  // a side effect of being asked a question. A caller who wants the pending
   // text settled can say so — Enter, or a blur — and one who is only reading
   // gets to read without changing anything.
+  //
+  // Flushing leaves the edit open and the caret where it is. See
+  // `TitleRow.flush()`.
   toOpml(ownerName?: string, ownerEmail?: string, ownerId?: string): string {
     this.titleRowCtl.flush()
     return this.op.outlineToXml(ownerName, ownerEmail, ownerId)
@@ -471,6 +488,11 @@ export class Outliner {
 
   // --- structure operations -------------------------------------------------
 
+  /**
+   * Insert a headline. `text` is treated as untrusted unless `rawHtml` is true.
+   * **Pass `rawHtml` only for HTML your app wrote itself**: it is assigned to
+   * `innerHTML` as is, so any script in it runs with your page's privileges.
+   */
   insert(text: string, dir?: Direction, rawHtml?: boolean): NodeRef {
     return this.op.setCursorContext(this.op.insert(text, dir, rawHtml))
   }
@@ -685,6 +707,8 @@ export class Outliner {
   toggleComment(): void {
     this.script.toggleComment()
   }
+  /** Run the cursor headline as JavaScript, with your page's privileges, and
+   *  insert the result beneath it. Not for outlines you do not trust. */
   runSelection(): void {
     this.op.runSelection()
   }
@@ -720,12 +744,22 @@ export class Outliner {
     }
   }
 
+  /**
+   * Post the outline to `saveUrl`, if it has unsaved changes, and return the
+   * JSON the server answers with (undefined if it answers with anything else).
+   *
+   * `hasChanged()` turns false only when the server answers with a 2xx status
+   * and nothing was edited in the meantime. Any other status means the outline
+   * was not saved: the answer is still returned, for the error it may hold. A
+   * request that gets no answer rejects.
+   */
   async save(id: string, saveUrl: string): Promise<unknown> {
+    this.titleRowCtl.flush()
     if (!this.op.changed()) return undefined
-    const opml = this.op.outlineToXml()
-    const body = new URLSearchParams({ opml, id })
+    const { revision } = this.state
+    const body = new URLSearchParams({ opml: this.toOpml(), id })
     const res = await fetch(saveUrl, { method: 'POST', body })
-    this.op.clearChanged()
+    if (res.ok && revision === this.state.revision) this.op.clearChanged()
     return res.json().catch(() => undefined)
   }
 }

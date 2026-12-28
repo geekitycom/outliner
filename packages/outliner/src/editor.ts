@@ -1,8 +1,9 @@
 // DOM construction, OPML serialization, selection and drag mechanics.
 // Ported from Concord's ConcordEditor.
 import type { Outliner } from './outliner'
-import { escapeXml } from './util'
+import { escapeXml, escapeXmlAttribute } from './util'
 import { iconHtml, setIcon } from './icons'
+import { parseInert, renderInline } from './markup'
 import { sharedClipboard } from './clipboard'
 import { place } from './caret'
 import {
@@ -20,8 +21,6 @@ import {
   getConcordRange,
 } from './dom'
 
-const ALLOWED_RENDER_TAGS = ['b', 'strong', 'i', 'em', 'a', 'img', 'strike', 'del']
-
 /** Escape plain text into HTML, matching jQuery's $("<div/>").text(s).html(). */
 function textToHtml(s: string): string {
   const d = document.createElement('div')
@@ -31,9 +30,7 @@ function textToHtml(s: string): string {
 
 /** Decode HTML into text, matching $("<div/>").html(h).text(). */
 function htmlToText(h: string): string {
-  const d = document.createElement('div')
-  d.innerHTML = h
-  return d.textContent ?? ''
+  return parseInert(h).textContent ?? ''
 }
 
 export class Editor {
@@ -160,29 +157,39 @@ export class Editor {
     return opml
   }
 
+  /** A headline's text as it is saved. */
+  lineText(node: Element): string {
+    return this.savedText(textOf(node)?.innerHTML ?? '')
+  }
+
+  /** The text to save for a headline's HTML: its markup, minus the `<br>`
+   *  browsers leave at the end of an edited line. That has to be recognized
+   *  before unescaping, while it still differs from a `<br>` the user wrote. */
+  savedText(html: string): string {
+    return this.unescape(html.match(/^([^]+)<br>\s*$/)?.[1] ?? html)
+  }
+
   opmlLine(node: HTMLLIElement, indent = 0, flsubsonly = false): string {
-    let text = this.unescape(textOf(node)?.innerHTML ?? '')
-    const m = text.match(/^(.+)<br>\s*$/)
-    if (m) text = m[1]
+    const text = this.lineText(node)
     let opml = ''
     const tab = () => '\t'.repeat(indent)
 
     let subheads: HTMLLIElement[]
     if (!flsubsonly) {
-      opml += tab() + '<outline text="' + escapeXml(text) + '"'
+      opml += tab() + '<outline text="' + escapeXmlAttribute(text) + '"'
       const attributes = getNodeAttributes(node)
       for (const name of Object.keys(attributes)) {
         if (name && name !== 'text' && attributes[name] !== undefined) {
-          opml += ' ' + name + '="' + escapeXml(attributes[name]) + '"'
+          opml += ' ' + name + '="' + escapeXmlAttribute(attributes[name]) + '"'
         }
       }
-      subheads = childNodes(node)
+      subheads = this.o.op.documentSubs(node)
       if (subheads.length === 0) {
         return opml + '/>\n'
       }
       opml += '>\n'
     } else {
-      subheads = childNodes(node)
+      subheads = this.o.op.documentSubs(node)
     }
 
     const childIndent = indent + 1
@@ -196,9 +203,9 @@ export class Editor {
 
   textLine(node: HTMLLIElement, indent = 0): string {
     let text = '\t'.repeat(indent)
-    text += this.unescape(textOf(node)?.innerHTML ?? '')
+    text += this.lineText(node)
     text += '\n'
-    for (const sub of childNodes(node)) text += this.textLine(sub, indent + 1)
+    for (const sub of this.o.op.documentSubs(node)) text += this.textLine(sub, indent + 1)
     return text
   }
 
@@ -276,6 +283,10 @@ export class Editor {
 
   // --- build (OPML -> DOM) ---------------------------------------------------
 
+  /**
+   * @param flInsertRawHtml Trusted HTML only: headline text goes into the page
+   *   as is, and any script in it runs. See `Outliner.loadOpml`.
+   */
   build(
     outline: Element,
     collapsed?: boolean,
@@ -379,41 +390,9 @@ export class Editor {
 
   // --- escaping -------------------------------------------------------------
 
+  /** A headline's text as HTML for `innerHTML`, whatever that text contains. */
   escape(s: string): string {
-    let h = textToHtml(s).replace(/ /g, ' ')
-    if (this.o.op.getRenderMode()) {
-      for (const tag of ALLOWED_RENDER_TAGS) {
-        if (tag === 'img') {
-          h = h.replace(
-            new RegExp('&lt;' + tag + '((?!&gt;).+)(/)?&gt;', 'gi'),
-            '<' + tag + '$1/>',
-          )
-        } else if (tag === 'a') {
-          h = h.replace(
-            new RegExp(
-              '&lt;' +
-                tag +
-                '((?!&gt;).*?)&gt;((?!&lt;/' +
-                tag +
-                '&gt;).+?)&lt;/' +
-                tag +
-                '&gt;',
-              'gi',
-            ),
-            '<' + tag + '$1>$2</' + tag + '>',
-          )
-        } else {
-          h = h.replace(
-            new RegExp(
-              '&lt;' + tag + '&gt;((?!&lt;/' + tag + '&gt;).+?)&lt;/' + tag + '&gt;',
-              'gi',
-            ),
-            '<' + tag + '>$1</' + tag + '>',
-          )
-        }
-      }
-    }
-    return h
+    return this.o.op.getRenderMode() ? renderInline(s) : textToHtml(s)
   }
 
   unescape(s: string): string {

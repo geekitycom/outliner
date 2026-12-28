@@ -9,6 +9,7 @@ import { IS_MOBILE } from './constants'
 import { place, suspended } from './caret'
 import { sharedClipboard } from './clipboard'
 import { closestNode, textOf } from './dom'
+import { isAllowedUrl } from './markup'
 
 function wrapperFromTarget(target: Element): Element | null {
   let w: Element | null = target
@@ -246,7 +247,9 @@ export function bindEvents(o: Outliner): void {
       const href = target.getAttribute('href')
       if (href) {
         e.preventDefault()
-        window.open(href)
+        // Checked again although markup.ts already vets rendered links: an
+        // anchor also gets here from trusted rawHtml or the browser's editing.
+        if (isAllowedUrl('link', href)) window.open(href, '_blank', 'noopener')
       }
       return
     }

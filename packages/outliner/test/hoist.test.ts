@@ -116,6 +116,48 @@ describe('hoist / de-hoist', () => {
     expect(o.hoistDepth()).toBe(2)
   })
 
+  it('serializing while hoisted leaves the caret where it is', () => {
+    const o = mount(opml('<outline text="p"><outline text="child"/></outline><outline text="q"/>'))
+    o.pasteBin.focus()
+    o.hoist()
+    o.setTextMode(true)
+    const text = findByText(o, 'child').querySelector('.concord-text')!
+    const select = () => getSelection()!.setBaseAndExtent(text.firstChild!, 1, text.firstChild!, 3)
+    for (const serialize of [() => o.toOpml(), () => o.toText()]) {
+      select()
+      expect(serialize()).toContain('q')
+      expect(document.activeElement).toBe(text)
+      expect(getSelection()!.toString()).toBe('hi')
+    }
+  })
+
+  it('redrawing keeps the hoist and the cursor, even inside a collapsed headline', () => {
+    const o = mount(
+      opml(
+        '<outline text="a"/><outline text="p"><outline text="c1"/>' +
+          '<outline text="c2"><outline text="d1"/><outline text="d2"><outline text="e"/></outline></outline></outline>',
+      ),
+    )
+    o.go(DOWN)
+    o.hoist()
+    setCursorTo(o, 'c2')
+    o.hoist()
+    setCursorTo(o, 'd2')
+    o.expand()
+    setCursorTo(o, 'e')
+    const before = bodyTree(o.toOpml())
+
+    o.setRenderMode(false)
+
+    expect(viewTexts(o)).toEqual(['d1', 'd2'])
+    expect(o.hoistDepth()).toBe(2)
+    expect(o.cursor.getLineText()).toBe('e')
+    expect(findByText(o, 'd2').classList.contains('collapsed')).toBe(false)
+    expect(bodyTree(o.toOpml())).toEqual(before)
+    o.deHoistAll()
+    expect(viewTexts(o)).toEqual(['a', 'p'])
+  })
+
   it('getTitle() / getHeaders() reflect the full document regardless of hoist state', () => {
     const o = mount(opml('<outline text="p"><outline text="c1"/></outline>'))
     o.setTitle('My Doc')

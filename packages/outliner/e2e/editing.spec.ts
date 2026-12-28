@@ -43,6 +43,27 @@ test.describe('editing (global build)', () => {
     expect(html).toContain('<')
   })
 
+  test('Cmd-Return inside a link splits the link in two', async ({ page }) => {
+    await page.goto('/e2e/fixtures/demo.html')
+    await page.evaluate(() =>
+      (window as unknown as { outliner: { setLineText(t: string): void } }).outliner.setLineText(
+        '<b><a href="/x?a=1&b=2">link</a></b> tail',
+      ),
+    )
+    // Past the end of the text, so the click opens no link.
+    const { width, height } = (await page.locator('.concord-text').first().boundingBox())!
+    await page.locator('.concord-text').first().click({ position: { x: width - 2, y: height / 2 } })
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ControlOrMeta+Enter')
+
+    expect((await structure(page)).top).toEqual([
+      '<b><a href="/x?a=1&b=2">li</a></b>',
+      '<b><a href="/x?a=1&b=2">nk</a></b> tail',
+    ])
+  })
+
   test('readonly blocks editing but keeps the text', async ({ page }) => {
     await page.goto('/e2e/fixtures/demo.html')
     await page.evaluate(() =>
