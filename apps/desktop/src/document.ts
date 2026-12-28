@@ -325,17 +325,19 @@ async function loadFromDisk(path: string): Promise<void> {
     return
   }
 
+  const invalid = () => reportError('open', path, 'not a valid OPML file')
   let doc: Document
   try {
     doc = parseOpml(contents)
   } catch {
-    await reportError('open', path, 'not a valid OPML file')
-    return
+    return invalid()
   }
 
   if (!isBlank()) return openInNewTab(path)
 
-  outliner.loadOpml(doc)
+  // Well-formed, but a web page or a feed, say. Taking its path would have the
+  // next save overwrite it.
+  if (!outliner.loadOpml(doc)) return invalid()
   clearDirty()
   currentPath = path
   syncTitle()

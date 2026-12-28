@@ -124,7 +124,9 @@ start a fresh group.
 - **Open…** (`Cmd/Ctrl-O`) — native file picker runs in the focused window, then:
   - if that window is a **blank, untouched Untitled tab** (no path *and* not dirty), the chosen
     file loads into it in place — there's nothing to lose. If you type before the file has been
-    read, what you typed stays and the file opens in a new tab.
+    read, what you typed stays and the file opens in a new tab. A file that isn't an outline, such
+    as a web page or a feed, is refused with an error and the tab stays Untitled, so a later Save
+    can't overwrite that file.
   - otherwise (it has a path, or is dirty, or both), that tab's document is left completely alone
     and the file opens in a **new tab**, grouped with the window that opened it
     (`open_path_in_new_tab` in `src-tauri/src/lib.rs`).
