@@ -53,6 +53,16 @@ describe('save()', () => {
     expect(o.hasChanged()).toBe(true)
   })
 
+  it('leaves the outline changed when an edit was undone during the request', async () => {
+    const { o, resolve } = saving()
+    const done = o.save('id', '/save')
+    o.undo()
+    resolve(new Response('{}'))
+    await done
+    expect(o.hasChanged()).toBe(true)
+    expect(o.toOpml()).toContain('text="a"')
+  })
+
   it('leaves the outline changed when it was edited during the request', async () => {
     const { o, posted, resolve } = saving()
     const done = o.save('id', '/save')

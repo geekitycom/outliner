@@ -100,6 +100,94 @@ describe('undo across a change of hoist', () => {
   })
 })
 
+// Undo puts copies in place of the headlines on the page. An edit open in the title
+// row has to follow the headline it is renaming, or what is typed next is lost.
+describe('undo while the title row is being edited', () => {
+  /** NESTED, hoisted into `p`, with the caret in the title row. */
+  function renaming() {
+    const o = mount(NESTED)
+    o.prefs({ titleRow: true })
+    o.hoist()
+    const field = o.container.querySelector<HTMLElement>('.concord-title-row .concord-text')!
+    const type = (value: string) => {
+      field.focus()
+      field.textContent = value
+    }
+    return { o, field, type }
+  }
+
+  it('takes back what was typed, and saves what is typed next', () => {
+    const { o, field, type } = renaming()
+    type('P')
+    o.undo()
+    expect(document.activeElement).toBe(field)
+    expect(field.textContent).toBe('p')
+    type('P2')
+    expect(text(o)).toEqual(['P2', '-c1', '--g', '-c2', 'q'])
+    type('P3')
+    field.blur()
+    expect(text(o)).toEqual(['P3', '-c1', '--g', '-c2', 'q'])
+    o.undo()
+    expect(text(o)).toEqual(BEFORE)
+  })
+
+  it('puts it back again when that is undone', () => {
+    const { o, field, type } = renaming()
+    type('P')
+    o.undo()
+    o.undo()
+    expect(field.textContent).toBe('P')
+    type('P2')
+    field.blur()
+    expect(text(o)).toEqual(['P2', '-c1', '--g', '-c2', 'q'])
+  })
+
+  it.each([
+    ['de-hoisted', (o: Outliner) => o.deHoist()],
+    ['hoisted further', (o: Outliner) => o.hoist()],
+    ['moved', (o: Outliner) => (o.deHoist(), o.reorg(DOWN))],
+    ['redrawn', (o: Outliner) => o.setRenderMode(false)],
+  ])('follows the headline when it was %s in the meantime', (_, change) => {
+    const { o, field, type } = renaming()
+    type('P')
+    change(o)
+    type('P1')
+    o.undo()
+    type('P2')
+    field.blur()
+    expect(text(o)).toContain('P2')
+    expect(text(o)).toHaveLength(BEFORE.length)
+    expect(text(o)).not.toContain('p')
+    o.deHoistAll()
+    expect(field.textContent).toBe('t')
+  })
+
+  it('leaves an edit of the document title alone', () => {
+    const { o, field, type } = renaming()
+    o.deHoist()
+    o.setLineText('changed')
+    type('Title')
+    o.undo()
+    expect(document.activeElement).toBe(field)
+    type('Title 2')
+    field.blur()
+    expect(o.getTitle()).toBe('Title 2')
+    expect(text(o)).toEqual(BEFORE)
+  })
+
+  it('ends the edit if there was no such headline before', () => {
+    const { o, field } = renaming()
+    o.deHoist()
+    o.insertXml(opml('<outline text="new"><outline text="sub"/></outline>'), DOWN)
+    setCursorTo(o, 'new')
+    o.hoist()
+    field.focus()
+    o.undo()
+    expect(document.activeElement).not.toBe(field)
+    expect(text(o)).toEqual(BEFORE)
+  })
+})
+
 describe('hoisted, the rest of the document is safe', () => {
   it('when the last headline in view is deleted', () => {
     const o = mount(opml('<outline text="p"><outline text="c"/></outline><outline text="q"/>'))
