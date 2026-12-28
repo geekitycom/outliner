@@ -6,19 +6,19 @@ import capability from '../src-tauri/capabilities/default.json'
 // that nothing else would complain about if it were loosened.
 
 describe('content security policy', () => {
-  const csp = tauriConfig.app.security.csp as Record<string, string[]> | null
+  const csp = tauriConfig.app.security.csp
 
   it('allows no inline or remote script', () => {
     // 'unsafe-eval' is for Reorg > Run selection. It does not let inline
     // handlers, inline <script> or javascript: URLs run.
-    expect(csp?.['script-src']).toEqual(["'self'", "'unsafe-eval'"])
+    expect(csp['script-src']).toEqual(["'self'", "'unsafe-eval'"])
   })
 
   it('denies whatever is not listed', () => {
-    expect(csp?.['default-src']).toEqual(["'none'"])
+    expect(csp['default-src']).toEqual(["'none'"])
     // These two do not fall back to default-src.
-    expect(csp?.['base-uri']).toEqual(["'none'"])
-    expect(csp?.['form-action']).toEqual(["'none'"])
+    expect(csp['base-uri']).toEqual(["'none'"])
+    expect(csp['form-action']).toEqual(["'none'"])
   })
 })
 
