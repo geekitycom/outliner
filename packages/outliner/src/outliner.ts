@@ -20,7 +20,7 @@ import { injectIconStyles } from './icons'
 import { installGlobals } from './globals'
 import { TitleRow } from './titleRow'
 import { parseXml } from './xml'
-import { textOf } from './dom'
+import { textOf, type TextSelection } from './dom'
 import { register } from './runtime'
 import { holds, place, registerOutline, suspended } from './caret'
 import type { OutlineOwner } from './caret'
@@ -33,7 +33,7 @@ export interface Snapshot {
   hoists: number[]
   textMode: boolean
   /** The selection in the cursor headline, in characters from its start. */
-  selection: { start: number; end: number } | null
+  selection: TextSelection | null
 }
 
 export interface InstanceState {

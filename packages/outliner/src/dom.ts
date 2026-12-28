@@ -161,8 +161,14 @@ export function applyRange(range: Range): void {
   sel.addRange(range)
 }
 
-/** The selection inside `field`, in characters from its start, or null. */
-export function selectionIn(field: Element): { start: number; end: number } | null {
+/** A selection in a headline's text, in characters from its start. */
+export interface TextSelection {
+  start: number
+  end: number
+}
+
+/** The selection inside `field`, or null. */
+export function selectionIn(field: Element): TextSelection | null {
   const sel = window.getSelection()
   if (!sel?.rangeCount) return null
   const range = sel.getRangeAt(0)
@@ -174,8 +180,8 @@ export function selectionIn(field: Element): { start: number; end: number } | nu
   return { start, end: start + range.toString().length }
 }
 
-/** Select between two character offsets in `field`. */
-export function selectIn(field: Element, { start, end }: { start: number; end: number }): void {
+/** The range between two character offsets in `field`. */
+export function rangeIn(field: Element, { start, end }: TextSelection): Range {
   const range = document.createRange()
   range.selectNodeContents(field)
   range.collapse(true)
@@ -190,7 +196,7 @@ export function selectIn(field: Element, { start, end }: { start: number; end: n
     }
     passed += text.length
   }
-  applyRange(range)
+  return range
 }
 
 /**

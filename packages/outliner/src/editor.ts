@@ -6,7 +6,7 @@ import { namespacesUsedBy, startTag, type Namespaces } from './namespaces'
 import { iconHtml, setIcon } from './icons'
 import { parseInert, renderInline } from './markup'
 import { sharedClipboard } from './clipboard'
-import { place } from './caret'
+import { holds, place } from './caret'
 import {
   childNodes,
   childOl,
@@ -22,6 +22,8 @@ import {
   wrapperOf,
   applyRange,
   getConcordRange,
+  rangeIn,
+  type TextSelection,
 } from './dom'
 
 /** Escape plain text into HTML, matching jQuery's $("<div/>").text(s).html(). */
@@ -423,6 +425,53 @@ export class Editor {
       }
     }
     return r
+  }
+
+  /** The selection in a headline, or the one it had when it lost the caret, as
+   *  places in its saved text. There it means the same in either render mode. */
+  savedSelection(node: Element): TextSelection | null {
+    const text = textOf(node)
+    const live = this.getSelection()
+    const range = live && text?.contains(live.startContainer) ? live : this.o.state.nodeRanges.get(node)
+    if (!text || !range || !text.contains(range.commonAncestorContainer)) return null
+
+    const offset = (container: Node, at: number): number => {
+      const before = document.createRange()
+      before.setStart(text, 0)
+      before.setEnd(container, at)
+      const holder = document.createElement('div')
+      holder.append(before.cloneContents())
+      // Tags that are open here are closed in the copy. They do not count yet.
+      let open = 0
+      let el = container instanceof Element ? container : container.parentElement
+      for (; el && el !== text; el = el.parentElement) open++
+      return this.unescape(holder.innerHTML.replace(new RegExp(`(?:</[^>]*>){${open}}$`), '')).length
+    }
+    return {
+      start: offset(range.startContainer, range.startOffset),
+      end: offset(range.endContainer, range.endOffset),
+    }
+  }
+
+  /** Select in a headline what `savedSelection` returned, now if it has the caret,
+   *  or else when it gets it back. */
+  selectSaved(node: Element, { start, end }: TextSelection): void {
+    const text = textOf(node)!
+    const range = rangeIn(text, { start: this.shownOffset(node, start), end: this.shownOffset(node, end) })
+    if (holds(text)) applyRange(range)
+    else this.o.state.nodeRanges.set(node, range)
+  }
+
+  /** How many characters are on screen before a place in a headline's saved text. */
+  private shownOffset(node: Element, at: number): number {
+    if (!this.o.op.getRenderMode()) return at
+    const saved = this.lineText(node)
+    // A mark inside a tag or an entity would break it, so it goes after.
+    for (const { 0: whole, index } of saved.matchAll(/<[^<>]*>|&#?\w+;/g)) {
+      if (index < at && at < index + whole.length) at = index + whole.length
+    }
+    const mark = '\uFFFF' // not a character, so not in the text
+    return htmlToText(this.escape(saved.slice(0, at) + mark + saved.slice(at))).indexOf(mark)
   }
 
   recalculateLevels(context?: HTMLLIElement[]): void {

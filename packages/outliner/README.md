@@ -275,7 +275,8 @@ in the other direction (see Finding below). `expandToLevel()` also nests
 correctly: it always operates on
 whatever's currently at the top of the view (the real root, or the hoisted
 node), the same as `expand()`/`collapse()` do. Toggling render mode keeps the
-hoist and the cursor where they are.
+hoist and the cursor where they are. If the user is typing in a headline, it keeps the
+caret or selection there too.
 
 Deleting the last headline in a hoisted view leaves an empty one in its place, as it
 does at the real root. The rest of the document is not affected.

@@ -19,10 +19,11 @@ import {
   nodeParents,
   nextNode,
   prevNode,
-  selectIn,
+  rangeIn,
   selectionIn,
   splitHtml,
   textOf,
+  applyRange,
 } from './dom'
 
 const scrollEnabled = true
@@ -262,7 +263,7 @@ export class Op {
       this.o.pasteBinFocus()
     } else if (text) {
       this.o.editor.edit(cursor)
-      if (change.selection && holds(text)) selectIn(text, change.selection)
+      if (change.selection && holds(text)) applyRange(rangeIn(text, change.selection))
     }
     if (changed) this.markChanged()
     this.o.retargetTitleRow((node) =>
@@ -1383,11 +1384,13 @@ export class Op {
 
   // --- redraw & misc --------------------------------------------------------
 
-  /** Rebuild every headline, keeping the hoists, the cursor and an open
+  /** Rebuild every headline, keeping the hoists, the cursor, the caret and an open
    *  title-row edit on the headlines they were on. */
   redraw(): void {
     const before = this.documentNodes()
     const cursor = this.getCursor()
+    const textMode = this.inTextMode()
+    const selection = cursor && this.o.editor.savedSelection(cursor)
     const hoisted = this.hoistStack.map((frame) => frame.node)
     // Through toOpml(), which settles a title-row edit: the headline it may be
     // renaming is about to be replaced.
@@ -1406,6 +1409,10 @@ export class Op {
     this.o.retargetTitleRow(rebuilt)
     const at = (cursor && rebuilt(cursor)) ?? childNodes(this.root)[0]
     if (at) this.setCursor(at)
+    if (textMode && at) {
+      this.setTextMode(true)
+      if (selection) this.o.editor.selectSaved(at, selection)
+    }
     if (wasChanged) this.markChanged()
   }
 
