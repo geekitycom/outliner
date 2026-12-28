@@ -33,6 +33,8 @@ export interface InstanceState {
   headers: OpmlHeaders
   renderMode?: boolean
   changed: boolean
+  /** Goes up on every change, so a save can tell whether there were any since. */
+  revision: number
   change: HTMLElement[] | null
   changeTextMode: boolean
   changeRange?: Range
@@ -109,6 +111,7 @@ export class Outliner {
       headers: { title: '' },
       renderMode: undefined,
       changed: false,
+      revision: 0,
       change: null,
       changeTextMode: false,
       changeRange: undefined,
@@ -736,12 +739,22 @@ export class Outliner {
     }
   }
 
+  /**
+   * Post the outline to `saveUrl`, if it has unsaved changes, and return the
+   * JSON the server answers with (undefined if it answers with anything else).
+   *
+   * `hasChanged()` turns false only when the server answers with a 2xx status
+   * and nothing was edited in the meantime. Any other status means the outline
+   * was not saved: the answer is still returned, for the error it may hold. A
+   * request that gets no answer rejects.
+   */
   async save(id: string, saveUrl: string): Promise<unknown> {
     this.titleRowCtl.flush()
     if (!this.op.changed()) return undefined
+    const { revision } = this.state
     const body = new URLSearchParams({ opml: this.toOpml(), id })
     const res = await fetch(saveUrl, { method: 'POST', body })
-    this.op.clearChanged()
+    if (res.ok && revision === this.state.revision) this.op.clearChanged()
     return res.json().catch(() => undefined)
   }
 }

@@ -163,6 +163,7 @@ export class Op {
 
   markChanged(): boolean {
     this.o.state.changed = true
+    this.o.state.revision++
     if (!this.inTextMode()) {
       this.root
         .querySelectorAll('.concord-node.dirty')

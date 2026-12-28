@@ -4,6 +4,7 @@ type PageOutliner = {
   outliner: {
     hoist(): boolean
     clearChanged(): boolean
+    hasChanged(): boolean
     toOpml(): string
     toText(): string
     save(id: string, url: string): Promise<unknown>
@@ -57,5 +58,28 @@ test.describe('saving while the caret is in a hoisted headline', () => {
     })
     await page.keyboard.type('yz')
     await expect(headline).toHaveText('yz1')
+  })
+
+  test('typing during the request is still unsaved afterwards', async ({ page }) => {
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    await page.route('**/save', async (route) => {
+      await answered
+      await route.fulfill({ json: {} })
+    })
+    const headline = await selectInHoistedHeadline(page)
+    await page.keyboard.type('X')
+    const request = page.waitForRequest('**/save')
+    const done = page.evaluate(() =>
+      (window as unknown as PageOutliner).outliner.save('1', '/save'),
+    )
+    await request
+    await page.keyboard.type('Y')
+    answer()
+    await done
+    await expect(headline).toHaveText('XY1')
+    expect(
+      await page.evaluate(() => (window as unknown as PageOutliner).outliner.hasChanged()),
+    ).toBe(true)
   })
 })

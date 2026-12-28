@@ -276,6 +276,16 @@ correctly: it always operates on
 whatever's currently at the top of the view (the real root, or the hoisted
 node), the same as `expand()`/`collapse()` do.
 
+### Saving
+
+`await outliner.save(id, url)` posts the document to your server as form fields
+`id` and `opml`, if it has unsaved changes. It never moves the caret, so it is
+safe to call from an autosave timer. `hasChanged()` turns `false` only when the
+server answers with a 2xx status and nothing was edited while the request was
+out. After any other status the document still counts as unsaved, and `save()`
+returns the server's JSON answer so you can read the error in it. A request that
+gets no answer rejects.
+
 ### Head data
 
 An OPML document's `<head>` — title plus whatever else was written there — is
