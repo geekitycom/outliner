@@ -163,7 +163,10 @@ export function initDocument(instance: Outliner): void {
     if ((event.target as Element).closest('.concord-title-row')) titleBeforeEdit = titleText()
   })
   outliner.container.addEventListener('focusout', () => {
-    titleBeforeEdit = null
+    // The title can still have the focus here: the library may have put it
+    // back before this event arrived, or the user switched to another app.
+    const inTitle = document.activeElement?.closest('.concord-title-row')
+    titleBeforeEdit = inTitle ? titleText() : null
     // Leaving the title can mark the document changed with no change to the DOM.
     syncTitle()
   })

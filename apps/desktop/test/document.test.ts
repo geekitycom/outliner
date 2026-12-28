@@ -352,6 +352,23 @@ describe('telling Rust about unsaved changes', () => {
     expect(files['/docs/a.opml']).toContain('<title>New title</title>')
   })
 
+  it('while typing in a title that got the focus straight back', async () => {
+    await settle()
+    outliner.root.querySelector<HTMLElement>('.concord-text')!.focus()
+    titleField().focus()
+    // The library's own blur listener has the caret go to the outline, and the
+    // browser can hand it on to the title before this blur's focusout arrives.
+    titleField().addEventListener('blur', () => titleField().focus(), { once: true })
+    titleField().blur()
+    expect(document.activeElement).toBe(titleField())
+    titleField().textContent = 'Typed after'
+    titleField().dispatchEvent(new InputEvent('input', { bubbles: true }))
+    await settle()
+
+    expect(isDirty()).toBe(true)
+    expect(rustDirty()).toBe(true)
+  })
+
   it('asks before closing on a title edit that is still being typed', async () => {
     typeTitle('New title')
     const closing = confirmClose()
