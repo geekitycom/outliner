@@ -212,10 +212,14 @@ export class TitleRow {
   private write(): void {
     const value = this.text.textContent ?? ''
     if (value === this.committedText) return // no-op edit: don't dirty the document
+    const first = this.committedText === this.originalText
+    this.committedText = value
+    // Before setTitle() tells the host, whose opHeadChange may throw.
+    this.o.op.markChanged()
     const node = this.editTarget
     if (node) {
       // One undo for the whole edit, however often it is saved along the way.
-      if (this.committedText === this.originalText) this.o.op.saveState()
+      if (first) this.o.op.saveState()
       // No isConnected guard here, deliberately: a hoisted headline is
       // *supposed* to be detached. applyHoist() stashes the displaced part of
       // the tree in a detached list and restores it on de-hoist, so the
@@ -226,8 +230,6 @@ export class TitleRow {
     } else {
       this.o.setTitle(value)
     }
-    this.committedText = value
-    this.o.op.markChanged()
   }
 
   /**
@@ -238,8 +240,11 @@ export class TitleRow {
    */
   private cancel(): void {
     this.text.textContent = this.originalText
-    this.flush()
-    this.abortEdit()
+    try {
+      this.flush()
+    } finally {
+      this.abortEdit() // even if the host's opHeadChange throws, as in commit()
+    }
   }
 
   /** End the edit without touching the document, e.g. when it is about to be
