@@ -116,6 +116,21 @@ describe('hoist / de-hoist', () => {
     expect(o.hoistDepth()).toBe(2)
   })
 
+  it('serializing while hoisted leaves the caret where it is', () => {
+    const o = mount(opml('<outline text="p"><outline text="child"/></outline><outline text="q"/>'))
+    o.pasteBin.focus()
+    o.hoist()
+    o.setTextMode(true)
+    const text = findByText(o, 'child').querySelector('.concord-text')!
+    const select = () => getSelection()!.setBaseAndExtent(text.firstChild!, 1, text.firstChild!, 3)
+    for (const serialize of [() => o.toOpml(), () => o.toText()]) {
+      select()
+      expect(serialize()).toContain('q')
+      expect(document.activeElement).toBe(text)
+      expect(getSelection()!.toString()).toBe('hi')
+    }
+  })
+
   it('getTitle() / getHeaders() reflect the full document regardless of hoist state', () => {
     const o = mount(opml('<outline text="p"><outline text="c1"/></outline>'))
     o.setTitle('My Doc')

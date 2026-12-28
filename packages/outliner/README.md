@@ -452,9 +452,8 @@ Three behaviors worth knowing:
   changed — the same rule `expand()` and the bulk expand/collapse operations
   follow (see Expanding and collapsing above). A search that matches nothing
   never marks the document changed, whether or not it wrapped.
-- **Hoisting narrows what's searched.** Like `outlineToXml()`, `find()` walks
-  from `root`; unlike `outlineToXml()`, it does *not* go through
-  `withFullTree()` first. While hoisted, the displaced parts of the document
+- **Hoisting narrows what's searched.** Unlike `toOpml()`, `find()` only
+  walks what is under `root`. While hoisted, the displaced parts of the document
   are detached DOM (see Hoisting above) and simply unreachable from `root`, so
   `find()`/`findAgain()` only search the current hoisted view — consistent
   with the user having deliberately narrowed focus — and can never land the

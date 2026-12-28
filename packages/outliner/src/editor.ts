@@ -183,13 +183,13 @@ export class Editor {
           opml += ' ' + name + '="' + escapeXmlAttribute(attributes[name]) + '"'
         }
       }
-      subheads = childNodes(node)
+      subheads = this.o.op.documentSubs(node)
       if (subheads.length === 0) {
         return opml + '/>\n'
       }
       opml += '>\n'
     } else {
-      subheads = childNodes(node)
+      subheads = this.o.op.documentSubs(node)
     }
 
     const childIndent = indent + 1
@@ -205,7 +205,7 @@ export class Editor {
     let text = '\t'.repeat(indent)
     text += this.lineText(node)
     text += '\n'
-    for (const sub of childNodes(node)) text += this.textLine(sub, indent + 1)
+    for (const sub of this.o.op.documentSubs(node)) text += this.textLine(sub, indent + 1)
     return text
   }
 
