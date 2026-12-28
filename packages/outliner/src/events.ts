@@ -6,7 +6,7 @@ import { IS_MOBILE } from './constants'
 // flipped: every handler below is refusing to run while some field has claimed
 // the caret (the title row mid-edit, an app's modal), which used to be a global
 // boolean anyone could switch back on for everyone (docs/adr/0002).
-import { place, suspended } from './caret'
+import { drop, place, suspended } from './caret'
 import { sharedClipboard } from './clipboard'
 import { closestNode, textOf } from './dom'
 import { isAllowedUrl } from './markup'
@@ -182,6 +182,11 @@ export function bindEvents(o: Outliner): void {
       closestNode(e.target as Element)?.classList.add('dirty')
     }
     op.markChanged()
+  })
+
+  // The Tab key goes to the next headline without asking the outline.
+  root.addEventListener('focusin', (e) => {
+    if (readonly() && !suspended()) drop(e.target as Element)
   })
 
   // --- blur / focusout ------------------------------------------------------

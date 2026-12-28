@@ -38,8 +38,8 @@
 // and the reason is written out there.
 import type { Outliner } from './outliner'
 import { iconHtml } from './icons'
-import { caretToEnd, textOf } from './dom'
-import { claim, drop, holds } from './caret'
+import { applyRange, caretToEnd, rangeIn, selectionIn, textOf } from './dom'
+import { claim, drop, holds, suspended } from './caret'
 
 interface BuiltRow {
   element: HTMLDivElement
@@ -62,6 +62,8 @@ export class TitleRow {
   /** The headline this edit began on, or null when it began on the document
    *  title. Resolved at beginEdit, not at commit — see beginEdit. */
   private editTarget: HTMLLIElement | null = null
+  /** An edit that readonly has interrupted: see `pause()`. */
+  private paused: { resume(): void; forget(): void } | null = null
 
   constructor(
     private o: Outliner,
@@ -250,6 +252,7 @@ export class TitleRow {
   /** End the edit without touching the document, e.g. when it is about to be
    *  replaced. */
   abortEdit(): void {
+    this.paused?.forget()
     const release = this.release
     if (!release) return
     this.release = null
@@ -271,6 +274,7 @@ export class TitleRow {
    * headline away, there is nothing left to edit.
    */
   retarget(replacement: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
+    this.paused?.forget()
     const before = this.editTarget
     if (before) {
       const after = replacement(before)
@@ -307,11 +311,53 @@ export class TitleRow {
    * the document could still be changed, and the text of a headline typed at the
    * same moment is in the document too. It has to end one way or the other. Its
    * claim would leave the outline suspended behind a field nobody can type in.
+   * When readonly goes off again, the edit goes on: see `pause()`.
    */
   setReadonly(readonly: boolean): void {
-    if (readonly) this.endEdit()
+    if (readonly && this.editing() && holds(this.text)) this.pause()
+    else if (readonly) this.endEdit()
     this.text.setAttribute('contenteditable', readonly ? 'false' : 'true')
     this.element.querySelector('ol')?.classList.toggle('readonly', readonly)
+    if (!readonly) this.paused?.resume()
+  }
+
+  /**
+   * End the edit, but be ready to go on with it. The caret goes to the outline
+   * meanwhile, and the next key typed there would replace the cursor headline. Once
+   * the caret or the cursor has gone anywhere else, there is no going back.
+   */
+  private pause(): void {
+    const { editTarget, originalText } = this
+    const selection = selectionIn(this.text)
+    const typed = this.text.textContent
+    this.endEdit()
+
+    const { op, editor } = this.o
+    const { cursorMoves } = op
+    const textMode = op.inTextMode()
+    const parked = document.activeElement
+    const onFocusIn = (e: Event) => {
+      if (e.target !== parked) forget() // the same place again is the window coming back
+    }
+    const forget = () => {
+      this.paused = null
+      document.removeEventListener('focusin', onFocusIn)
+    }
+    document.addEventListener('focusin', onFocusIn)
+    const resume = () => {
+      forget()
+      if (suspended() || op.cursorMoves !== cursorMoves || op.inTextMode() !== textMode) return
+      const text = editTarget ? editor.lineText(editTarget) : op.getTitle()
+      this.text.textContent = text
+      // Focusing the field begins an edit, with a claim of its own.
+      claim({ kind: 'field', el: this.text })()
+      if (!this.editing()) return
+      this.editTarget = editTarget
+      if (text !== typed) return caretToEnd(this.text)
+      this.originalText = originalText
+      if (selection) applyRange(rangeIn(this.text, selection))
+    }
+    this.paused = { resume, forget }
   }
 
   /**

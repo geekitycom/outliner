@@ -285,11 +285,14 @@ export function place(el: HTMLElement): boolean {
   return typeof document === 'undefined' || document.activeElement === el
 }
 
-/** Let go of `el`, if it is holding the caret. */
+/** Let go of `el`, if it is holding the caret. The selection goes with it: an emoji
+ *  picker or dictation writes there even when nothing has the focus. */
 export function drop(el: Element): void {
   if (typeof document === 'undefined') return
   if (document.activeElement !== el) return
   ;(el as HTMLElement).blur?.()
+  const selection = window.getSelection()
+  if (selection?.anchorNode && el.contains(selection.anchorNode)) selection.removeAllRanges()
 }
 
 /**

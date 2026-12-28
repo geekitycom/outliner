@@ -436,6 +436,12 @@ whether readonly was set at construction or flipped later with
 headline, keeps what was typed until then and accepts nothing more. If that changed
 the document, `hasChanged()` says so, and you can still call `save()`.
 
+When you turn readonly off again, the user can go on typing where the caret was. If
+the cursor moved in the meantime, typing in a headline goes on at the end of the new
+one, and an edit in the row stays closed. If the caret went to something outside the
+outline, or you loaded another document, the outliner does not take the caret back.
+`setTextMode(false)` works while readonly is on; `setTextMode(true)` does nothing.
+
 It is **deliberately outside the outline's cursor model** — arrow keys never
 land on it, and it's never part of `toOpml()` output (enabling or disabling
 it doesn't change a single byte of the serialized document). Toggle it any

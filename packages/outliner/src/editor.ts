@@ -98,7 +98,10 @@ export class Editor {
     // move the visible insertion point out of the row even with focus left
     // alone. The `editing` class below is the outline's own state, not the
     // caret's, so it is set either way.
-    const held = place(text)
+    const { readonly } = this.o.prefs()
+    // Once readonly is off the caret goes to the end, not to where it last was here.
+    if (readonly) this.o.state.nodeRanges.delete(node)
+    const held = !readonly && place(text)
     if (held && text.childNodes[0]) {
       const range = document.createRange()
       range.selectNodeContents(text)
@@ -437,7 +440,7 @@ export class Editor {
   savedSelection(node: Element): TextSelection | null {
     const text = textOf(node)
     const live = this.getSelection()
-    const range = live && text?.contains(live.startContainer) ? live : this.o.state.nodeRanges.get(node)
+    const range = live && text && holds(text) ? live : this.o.state.nodeRanges.get(node)
     if (!text || !range || !text.contains(range.commonAncestorContainer)) return null
 
     const offset = (container: Node, at: number): number => {
