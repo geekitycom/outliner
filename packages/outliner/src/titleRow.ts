@@ -155,7 +155,22 @@ export class TitleRow {
     // field. The claim carries this row's identity, so a modal opening and
     // closing over the top of it cannot release it: that mutual cancellation
     // between two suspenders is the bug docs/adr/0002 exists for.
-    this.release = claim({ kind: 'field', el: this.text })
+    const release = claim({ kind: 'field', el: this.text })
+    document.addEventListener('mousedown', this.onPressOutline, true)
+    this.release = () => {
+      document.removeEventListener('mousedown', this.onPressOutline, true)
+      release()
+    }
+  }
+
+  /**
+   * A press in an outline ends the edit before the outline or the browser acts on
+   * it. Left to the blur, the edit ends halfway through: the outline has already
+   * ignored the press, and gives the caret back to the old cursor headline while
+   * the browser is moving it to the new one. The next key then replaces the old.
+   */
+  private readonly onPressOutline = (e: MouseEvent): void => {
+    if ((e.target as Element).closest('.concord-root')) this.endEdit()
   }
 
   private onKeydown(e: KeyboardEvent): void {
@@ -239,7 +254,7 @@ export class TitleRow {
     this.refresh()
   }
 
-  /** End the edit, keeping what was typed, because the row is going away. */
+  /** End the edit, keeping what was typed. */
   endEdit(): void {
     drop(this.text) // -> blur -> commit()
     this.commit() // for an edit whose focus went away without a blur
