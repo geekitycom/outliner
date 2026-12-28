@@ -191,8 +191,12 @@ export class Op {
       const range = getConcordRange()
       if (range) beforeRange = range.cloneRange()
     }
-    if (this.o.state.change) {
-      this.root.replaceChildren(...this.o.state.change)
+    const restored = this.o.state.change
+    if (restored) {
+      const changed =
+        restored.length !== stateBefore.length ||
+        restored.some((el, i) => !el.isEqualNode(stateBefore[i]))
+      this.root.replaceChildren(...restored)
       this.setTextMode(this.o.state.changeTextMode)
       if (this.inTextMode()) {
         this.focusCursor()
@@ -202,6 +206,7 @@ export class Op {
       this.o.state.change = stateBefore
       this.o.state.changeTextMode = textModeBefore
       this.o.state.changeRange = beforeRange
+      if (changed) this.markChanged()
       // Defensive: undo() restores root's children, which -- while hoisted
       // -- are the hoisted headline's own children, not its text. The title
       // row's text isn't reachable through this snapshot today, but refresh

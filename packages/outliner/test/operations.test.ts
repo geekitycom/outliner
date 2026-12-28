@@ -171,6 +171,46 @@ describe('undo', () => {
     o.undo()
     expect(topTexts(o.toOpml())).toEqual(['a', 'b'])
   })
+
+  it('marks the outline changed, and so does undoing the undo', () => {
+    const o = mount(opml('<outline text="a"/>'))
+    o.setLineText('b')
+    o.clearChanged()
+
+    expect(o.undo()).toBe(true)
+    expect(topTexts(o.toOpml())).toEqual(['a'])
+    expect(o.hasChanged()).toBe(true)
+
+    o.clearChanged()
+    o.undo()
+    expect(topTexts(o.toOpml())).toEqual(['b'])
+    expect(o.hasChanged()).toBe(true)
+  })
+
+  it('does not mark the outline changed when there is nothing to change back', () => {
+    const o = mount(opml('<outline text="a"/>'))
+    expect(o.undo()).toBe(false)
+    expect(o.hasChanged()).toBe(false)
+
+    o.setLineText('a')
+    o.clearChanged()
+    o.undo()
+    expect(o.hasChanged()).toBe(false)
+  })
+
+  it('fires no callback for what it puts back', () => {
+    const o = mount(opml('<outline text="a"/>'))
+    o.insert('b', DOWN)
+    const fired: string[] = []
+    o.setCallbacks({
+      opInsert: () => fired.push('opInsert'),
+      opReorg: () => fired.push('opReorg'),
+      opCursorMoved: () => fired.push('opCursorMoved'),
+      opHeadChange: () => fired.push('opHeadChange'),
+    })
+    o.undo()
+    expect(fired).toEqual([])
+  })
 })
 
 describe('insertText (multi-line parser)', () => {
