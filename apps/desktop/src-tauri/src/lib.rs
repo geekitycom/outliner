@@ -144,11 +144,11 @@ struct DirtyWindows(Mutex<HashMap<String, bool>>);
 /// Which multi-window flow, if any, is currently walking windows one at a
 /// time asking about unsaved changes. Nothing but storage: what the states
 /// mean, when one may start, and when it ends all live in `flow.rs`, which
-/// owns the `Flow` type this holds. Every write to this slot is an
+/// owns the `Walk` type this holds. Every write to this slot is an
 /// `Outcome::pending` handed back by `flow::advance` and assigned verbatim
 /// by `run_flow` below — this file never decides what should be in here,
 /// including on the paths where the answer is "the same thing as before".
-struct PendingFlow(Mutex<Option<flow::Flow>>);
+struct PendingFlow(Mutex<Option<flow::Walk>>);
 
 /// A raw AppKit object pointer, made `Send` so it can travel into the
 /// `run_on_main_thread` closures in `group_as_tab`/`tab_group_labels`
@@ -195,8 +195,11 @@ impl SendableNsWindow {
 struct TabGroupSeen(Mutex<HashMap<String, usize>>);
 
 #[tauri::command]
-fn set_dirty(app: tauri::AppHandle, label: String, dirty: bool) {
-  app.state::<DirtyWindows>().0.lock().unwrap().insert(label, dirty);
+fn set_dirty(app: tauri::AppHandle, label: String, dirty: bool, edited: bool) {
+  app.state::<DirtyWindows>().0.lock().unwrap().insert(label.clone(), dirty);
+  if edited {
+    run_flow(&app, flow::Input::Edited { label });
+  }
 }
 
 /// Reports the outcome of the unsaved-changes prompt that a `Step::Prompt`
@@ -206,10 +209,8 @@ fn set_dirty(app: tauri::AppHandle, label: String, dirty: bool) {
 /// to do next, and that decision is in flow.rs.
 ///
 /// `proceed: false` is Cancel. `proceed: true` covers both Save (already
-/// written to disk, with the document's changed state already cleared) and
-/// Don't Save — which for Quit *also* clears the frontend's changed state
-/// (see `confirmQuit` in document.ts), the honest-state property the
-/// eventual `Step::Exit` depends on.
+/// written to disk) and Don't Save, after which the window still reports
+/// unsaved changes for as long as it is open.
 #[tauri::command]
 fn flow_response(app: tauri::AppHandle, label: String, proceed: bool) {
   run_flow(
@@ -278,10 +279,7 @@ fn run_flow(app: &tauri::AppHandle, input: flow::Input) {
       flow::Step::Forget { label } => {
         app.state::<DirtyWindows>().0.lock().unwrap().remove(&label);
       }
-      flow::Step::MarkClean { label } => {
-        app.state::<DirtyWindows>().0.lock().unwrap().insert(label, false);
-      }
-      flow::Step::Prompt { label, event } => {
+      flow::Step::Prompt { label, event, repeat } => {
         // set_focus() is a plain Rust method (see window/mod.rs in the tauri
         // crate — no #[tauri::command] attribute), called directly here
         // rather than invoked from JS, so it needs no
@@ -326,7 +324,7 @@ fn run_flow(app: &tauri::AppHandle, input: flow::Input) {
         let target = app.get_webview_window(&label);
         observed = flow::deliver_prompt(label, target, |label, window| {
           let _ = window.set_focus();
-          let _ = app.emit_to(label, event, ());
+          let _ = app.emit_to(label, event, repeat);
         });
       }
       flow::Step::Destroy { label } => {
@@ -338,11 +336,9 @@ fn run_flow(app: &tauri::AppHandle, input: flow::Input) {
         }
       }
       flow::Step::Exit => {
-        // This re-triggers RunEvent::ExitRequested, which re-checks the
-        // dirty state through `windows_snapshot` above — see the handler in
-        // run(). It passes because the machine only emits this step when
-        // that same check already came back clean, not because anything
-        // waved it through.
+        // This re-triggers RunEvent::ExitRequested, whose handler in run()
+        // lets an exit with a code through: the machine only emits this step
+        // once every window with unsaved changes has answered.
         app.exit(0);
       }
     }
@@ -1261,6 +1257,13 @@ pub fn run() {
         // after itself — so this has to happen here, not in the frontend.
         window.state::<DirtyWindows>().0.lock().unwrap().remove(window.label());
         window.state::<Grants>().0.lock().unwrap().forget_window(window.label());
+        // A flow may be waiting for this window's answer.
+        run_flow(
+          window.app_handle(),
+          flow::Input::Vanished {
+            label: window.label().to_string(),
+          },
+        );
       }
       // The drag-out backstop for assert_tab_bar_visible — see
       // assert_tab_bar_visible_on_focus's doc comment for the full
@@ -1304,14 +1307,10 @@ pub fn run() {
       //
       // `code: Some(_)` is a *programmatic* exit — the only one this crate
       // ever triggers is `Step::Exit`'s `app.exit(0)` in run_flow, which the
-      // machine only reaches once no live window is dirty. Skipping the
-      // check entirely for Some(_) is what keeps that call from deadlocking
-      // against this very handler: prevent_exit() firing on our own
-      // already-verified exit would leave the app unquittable. Note this is
-      // belt and braces rather than the load-bearing part — the state the
-      // check would read is genuinely clean by then (flow.rs's `Step::Exit`
-      // explains why that honesty is the property to preserve, and why a
-      // bypass flag would not be).
+      // machine only reaches once every dirty window has answered. The check
+      // must be skipped for Some(_): a window where the user chose Don't Save
+      // is still dirty, so prevent_exit() here would leave the app
+      // unquittable.
       if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
         if code.is_none() {
           // Only a dirty window that STILL EXISTS may veto the exit — the

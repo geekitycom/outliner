@@ -73,12 +73,18 @@ async function closeTab(): Promise<void> {
 // moving on to the next window (or finishing) — see the README's "Quit"
 // design note for the full shape, which Close Window's tab-group walk
 // reuses. `confirm` is which prompt decides "is it safe to proceed":
-// confirmQuit() for Quit (it also clears this window's own changed state,
-// since Quit leaves the window open — see confirmQuit's own doc comment in
-// document.ts for why that matters there); confirmClose() for Close
-// Window (it doesn't need to clear anything itself, since Rust destroys
-// the window right after a truthy response — same as closeTab() above).
-async function handleFlowPrompt(confirm: () => Promise<boolean>): Promise<void> {
+// confirmQuit() for Quit, which leaves the window open, or confirmClose() for
+// Close Window, where Rust destroys it right after a truthy response.
+//
+// `repeat` marks a prompt sent again because the user pressed Cmd-Q or
+// Cmd-Shift-W while Rust was still waiting. It is only for a page that never
+// saw the first one because it was reloading. One that did has the prompt on
+// screen, or its answer is on the way.
+let flowPromptSeen = false
+
+async function handleFlowPrompt(confirm: () => Promise<boolean>, repeat: boolean): Promise<void> {
+  if (repeat && flowPromptSeen) return
+  flowPromptSeen = true
   if (unsavedPromptOpen) {
     // Another prompt already owns this window's dialog (Close Tab racing
     // a Rust-driven flow aimed at the same window — see
@@ -90,12 +96,14 @@ async function handleFlowPrompt(confirm: () => Promise<boolean>): Promise<void> 
     return
   }
   unsavedPromptOpen = true
-  let proceed: boolean
+  let proceed = false
   try {
     proceed = await confirm()
-  } finally {
-    unsavedPromptOpen = false
+  } catch (err) {
+    // Rust waits for an answer either way, so this one is Cancel.
+    console.error('the unsaved-changes prompt failed:', err)
   }
+  unsavedPromptOpen = false
   await invoke('flow_response', { label: appWindow.label, proceed })
 }
 
@@ -141,8 +149,11 @@ registerMenuListeners((event, handler) => void appWindow.listen(event, handler),
 // specific windows one at a time instead, walking through a dirty-window
 // flow (src-tauri/src/flow.rs, run by lib.rs) that may or may not include
 // this window on any given step.
-void appWindow.listen('menu-quit', () => void handleFlowPrompt(confirmQuit))
-void appWindow.listen('menu-close-window-group', () => void handleFlowPrompt(confirmClose))
+void appWindow.listen<boolean>('menu-quit', (event) => void handleFlowPrompt(confirmQuit, event.payload))
+void appWindow.listen<boolean>(
+  'menu-close-window-group',
+  (event) => void handleFlowPrompt(confirmClose, event.payload),
+)
 
 // The native close button (red traffic light) doesn't go through the menu
 // at all, so it needs its own guard here.

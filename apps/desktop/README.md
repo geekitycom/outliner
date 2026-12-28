@@ -124,7 +124,9 @@ start a fresh group.
 - **Open…** (`Cmd/Ctrl-O`) — native file picker runs in the focused window, then:
   - if that window is a **blank, untouched Untitled tab** (no path *and* not dirty), the chosen
     file loads into it in place — there's nothing to lose. If you type before the file has been
-    read, what you typed stays and the file opens in a new tab.
+    read, what you typed stays and the file opens in a new tab. A file that isn't an outline, such
+    as a web page or a feed, is refused with an error and the tab stays Untitled, so a later Save
+    can't overwrite that file.
   - otherwise (it has a path, or is dirty, or both), that tab's document is left completely alone
     and the file opens in a **new tab**, grouped with the window that opened it
     (`open_path_in_new_tab` in `src-tauri/src/lib.rs`).
@@ -154,7 +156,9 @@ start a fresh group.
   group, not just the focused one. If none are dirty, the app exits immediately. Otherwise Rust
   works through the dirty tabs one at a time: focus the tab, ask its frontend to run the same
   unsaved-changes prompt Close Tab uses, and wait for an answer before moving on. Cancel at any
-  tab aborts the whole quit — nothing else is prompted and no window closes. Save or Don't Save
+  tab aborts the whole quit — nothing else is prompted, no window closes, and a tab that answered
+  Don't Save before that still has its unsaved changes, so closing it or quitting later asks again.
+  The quit also stops if you edit a tab that has already answered. Save or Don't Save
   moves on to the next dirty tab (a failed or cancelled Save aborts the quit, same as Close Tab).
   Once every dirty tab is resolved, the app exits. See "Design notes" below for why this needed a
   custom menu item and a Rust-side dirty-state map, not just an `ExitRequested` handler.
@@ -452,11 +456,11 @@ needed) writes into a `Mutex<HashMap<String, bool>>` keyed by window label, mana
 state. `syncTitle()` in `src/document.ts` is the single call site. The library has no callback for
 its changed flag, so a `MutationObserver` on the outliner's container runs `syncTitle()` after any
 DOM change. That covers menu commands, typing, paste, drag and title edits without each one having
-to remember to report itself. Save, load and Don't Save clear the flag without necessarily touching
+to remember to report itself. Save and load clear the flag without necessarily touching
 the DOM, so they call it directly. Two edits mark the document changed with no DOM change: leaving
 the title, and Cmd-B with nothing selected. A `focusout` and a `keydown` listener cover those. It
 only calls `set_dirty` when the value differs from what was
-last sent, so this isn't an IPC round trip per character typed or cursor move.
+last sent (with one exception, below), so this isn't an IPC round trip per character typed or cursor move.
 
 The map entry **must** be removed when a window is destroyed, and this has to happen in Rust
 (`on_window_event`'s `WindowEvent::Destroyed` case in `run()`), not in the frontend: a destroyed
@@ -474,19 +478,26 @@ each with its own recovery; it is now one intersection taken at `Windows::new`, 
 those three consults. A label that isn't live can't come back dirty from it, so no caller gets the
 chance to forget the rule, and the machine asks the adapter to `Forget` the entry as it passes.
 
-One more wrinkle worth knowing about if you're reading `flow.rs`: the quit flow's own
-`app.exit(0)` at the end triggers `RunEvent::ExitRequested` right back into the handler design
-note 7 describes. If the dirty map still said "dirty" at that moment, the app would refuse to quit
-against its own exit call. The fix isn't a bypass flag — it's making the state honest: when the
-user picks Don't Save during a quit prompt, `confirmQuit()` in `document.ts` actually calls
-`outliner.clearChanged()` (which `confirmClose()`'s "discard" branch doesn't need to, since
-closing the window drops its map entry anyway via the `Destroyed` cleanup above). The machine only
-ever emits `Step::Exit` when a fresh `Windows` says nothing live is dirty, so by the time the
-adapter calls `app.exit(0)` the map is genuinely empty and `ExitRequested`'s dirty check passes it
-through cleanly. Both halves of that are pinned by tests in `flow.rs`
-(`quit_only_exits_once_the_dirty_state_is_honestly_clean`), which is the main thing the split
-bought: the deadlock is now something a test can disagree with rather than something a comment
-asserts.
+One more wrinkle worth knowing about if you're reading `flow.rs`: Don't Save during a quit does not
+mark the document saved, in either copy. The window stays open until every other one has answered,
+and Cancel in any of them leaves it there with its edits still on screen, so it has to go on being
+dirty. What the quit keeps instead is the list of windows that have answered (`Flow::Quit`'s
+`answered`), so it asks each one once and exits when no other dirty window is left. A cancelled
+quit drops the list and has nothing to put back. This also means that `app.exit(0)` runs while
+windows are still dirty, so the `ExitRequested` handler from design note 7 checks the dirty map
+only for an exit without a code, which is one that no quit asked about.
+
+An answer covers only the edits there were when it was given. `set_dirty` therefore also says
+whether there is a new edit (`edited`), and `syncTitle()` calls it for the first one after Don't
+Save although `dirty` is still `true`. A save makes the document dirty while it is written, but
+that is not an edit. If a window that has answered reports an edit, the quit stops as soon as the open prompt is answered:
+exiting would lose that edit, and asking again could go on forever.
+
+A running flow always waits for one window (`Walk::asking`), and only that window can move it on.
+If the window is destroyed before it answers, the `Destroyed` handler tells the flow, which goes on
+to the next one. If its page was reloaded, nothing will answer, so pressing Cmd-Q or Cmd-Shift-W
+again brings that window forward and repeats the prompt. The repeat is marked as one, and a page
+that has seen the first prompt ignores it, so nobody is asked twice.
 
 **9. The Reorg menu binds accelerators that shadow the outliner's own keydown handler — on
 purpose, and this is consistent with design note 3, not a contradiction of it.** `Cmd-U`,

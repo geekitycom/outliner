@@ -64,6 +64,12 @@ export async function reportError(action: string, path: string, err: unknown): P
 // only makes an IPC call when one of these actually differs.
 let lastSentTitle: string | null = null
 let lastSentDirty: boolean | null = null
+let lastHadEdits = false
+
+// True once Don't Save was chosen during a quit. The quit can still be
+// cancelled in another window, and then these changes are there to lose, so
+// the document counts as unsaved until it is saved or the window goes.
+let discarded = false
 
 // The title row's text when it took focus or was last saved, or null while it
 // doesn't have the focus. The library marks the document changed only when it
@@ -100,7 +106,12 @@ function syncTitle(): void {
       })
   }
 
-  if (dirty !== lastSentDirty) {
+  // An edit after Don't Save is reported although the document was unsaved
+  // already, because that answer was not about it. See Input::Edited in flow.rs.
+  const edits = hasEdits()
+  const newEdits = edits && !lastHadEdits
+  lastHadEdits = edits
+  if (dirty !== lastSentDirty || newEdits) {
     lastSentDirty = dirty
     // set_dirty is an app-defined command (like read_file/write_file), not
     // a plugin command, so it isn't ACL-gated — no capability entry needed.
@@ -108,20 +119,27 @@ function syncTitle(): void {
     // flow (Cmd-Q, see main.ts's 'menu-quit' listener) has to know *before*
     // prompting anything whether there's anything to prompt about, and Rust
     // has no way to reach into this window's JS state on its own.
-    invoke('set_dirty', { label: getCurrentWindow().label, dirty }).catch((err: unknown) => {
+    // `edited` keeps a write, which counts as dirty while it runs, apart from
+    // changes that a quit has yet to ask about.
+    invoke('set_dirty', { label: getCurrentWindow().label, dirty, edited: newEdits }).catch((err: unknown) => {
       console.error('set_dirty failed:', err)
     })
   }
 }
 
+/** Whether anything was edited since the last load, save or Don't Save. */
+function hasEdits(): boolean {
+  return outliner.hasChanged() || (titleBeforeEdit !== null && titleText() !== titleBeforeEdit)
+}
+
 export function isDirty(): boolean {
-  if (writesInFlight > 0 || outliner.hasChanged()) return true
-  return titleBeforeEdit !== null && titleText() !== titleBeforeEdit
+  return writesInFlight > 0 || discarded || hasEdits()
 }
 
 /** Makes what is on screen now the state that later edits are compared with. */
 function clearDirty(): void {
   outliner.clearChanged()
+  discarded = false
   if (titleBeforeEdit !== null) titleBeforeEdit = titleText()
 }
 
@@ -216,37 +234,22 @@ export async function confirmClose(): Promise<boolean> {
 }
 
 /**
- * Runs the same unsaved-changes prompt as confirmClose(), for a window
- * Rust's Quit flow (the state machine in src-tauri/src/flow.rs, run by
- * run_flow in lib.rs) has singled out as dirty in response to Cmd-Q. Not just confirmClose()
- * reused as-is, because the two callers need different things done with a
- * "discard" choice:
- *
- * - confirmClose()'s callers (closeTab() in main.ts for the traffic light/
- *   Close Tab; flow_response in lib.rs, via this window's own
- *   'menu-close-window-group' listener, for Close Window's tab-group walk)
- *   both destroy this window right after a truthy result, which drops its
- *   entry from Rust's dirty map on its own (see the Destroyed handler in
- *   lib.rs) — nothing further to clean up here.
- * - This window stays *open* through a quit — Rust works through every
- *   dirty window in turn, only exiting once they're all resolved, and
- *   "Don't Save" doesn't close anything. So the changed flag has to be
- *   cleared explicitly here: otherwise the window would still read as
- *   dirty when the quit flow's final app.exit(0) call re-triggers Rust's
- *   own ExitRequested check, which would then refuse to exit an app whose
- *   own quit flow just finished successfully. Making the state honest here
- *   (rather than giving Rust a "trust me" bypass flag) is what keeps that
- *   from happening.
+ * Runs the same unsaved-changes prompt as confirmClose(), for a window that
+ * Rust's Quit flow (src-tauri/src/flow.rs) has singled out in response to
+ * Cmd-Q. The difference is Don't Save: confirmClose()'s callers destroy the
+ * window right after it, but here the window stays open until every other one
+ * has answered, and any of them can cancel. So the document stays unsaved, and
+ * Rust remembers that this window has answered.
  */
 export async function confirmQuit(): Promise<boolean> {
   if (!isDirty()) return true
   const choice = await confirmDiscard(documentName())
   if (choice === 'cancel') return false
   if (choice === 'save') return (await saveDocument()) && confirmQuit()
-  // discard: see doc comment above for why this clears the flag itself
-  // instead of leaving it to whatever closed the window in confirmClose()'s
-  // case (nothing closes this window during a quit).
+  // Settles a title edit first, or leaving the title would count as a new one.
+  outliner.flushTitleRow()
   clearDirty()
+  discarded = true
   syncTitle()
   return true
 }
@@ -325,17 +328,19 @@ async function loadFromDisk(path: string): Promise<void> {
     return
   }
 
+  const invalid = () => reportError('open', path, 'not a valid OPML file')
   let doc: Document
   try {
     doc = parseOpml(contents)
   } catch {
-    await reportError('open', path, 'not a valid OPML file')
-    return
+    return invalid()
   }
 
   if (!isBlank()) return openInNewTab(path)
 
-  outliner.loadOpml(doc)
+  // Well-formed, but a web page or a feed, say. Taking its path would have the
+  // next save overwrite it.
+  if (!outliner.loadOpml(doc)) return invalid()
   clearDirty()
   currentPath = path
   syncTitle()
@@ -382,7 +387,7 @@ export async function openDocument(): Promise<void> {
  */
 async function writeDocument(path: string): Promise<boolean> {
   const contents = outliner.toOpml()
-  const hadChanges = outliner.hasChanged()
+  const hadChanges = discarded || outliner.hasChanged()
   clearDirty()
   writesInFlight++
   syncTitle() // so that Rust agrees with isDirty() while the write runs

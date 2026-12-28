@@ -142,6 +142,39 @@ describe('choosing files through native dialogs', () => {
   })
 })
 
+describe('a file that is well-formed XML but not an outline', () => {
+  const WEB_PAGE = '<html><head><title>Page</title></head><body><p>hello</p></body></html>'
+  const FEED = '<rss version="2.0"><channel><title>Feed</title></channel></rss>'
+
+  const opens: [string, string, () => Promise<void>][] = [
+    ['a web page, from Open', WEB_PAGE, openDocument],
+    ['a web page, in a new tab', WEB_PAGE, () => openPathAtBoot('/docs/page.xml')],
+    ['a feed, from Open', FEED, openDocument],
+    ['a feed, in a new tab', FEED, () => openPathAtBoot('/docs/page.xml')],
+  ]
+
+  it.each(opens)('is refused and never overwritten: %s', async (_name, contents, open) => {
+    files['/docs/page.xml'] = contents
+    pick = '/docs/page.xml'
+    calls = []
+
+    await open()
+    await settle()
+
+    expect(called('plugin:dialog|message').map((args) => args.message)).toEqual([
+      'Could not open "page.xml": not a valid OPML file',
+    ])
+    expect(called('plugin:window|set_title')).toEqual([]) // still "Untitled"
+    expect(rustDirty()).toBe(false)
+
+    // The window has no path, so Save asks for one.
+    pick = null
+    expect(await saveDocument()).toBe(false)
+    expect(called('pick_save_path')).toEqual([{ currentPath: null }])
+    expect(files).toEqual({ '/docs/page.xml': contents })
+  })
+})
+
 describe('Run selection', () => {
   const ran = () => (globalThis as Record<string, unknown>).ran
   beforeEach(() => {
@@ -202,7 +235,7 @@ describe('Run selection', () => {
     await settle()
     await answer('run')
 
-    expect(called('set_dirty').pop()).toEqual({ label: 'main', dirty: true })
+    expect(called('set_dirty').pop()).toMatchObject({ label: 'main', dirty: true })
   })
 })
 
@@ -392,14 +425,6 @@ describe('telling Rust about unsaved changes', () => {
     expect(rustDirty()).toBe(true)
   })
 
-  it("no longer after Don't Save during Quit, even mid-title", async () => {
-    typeTitle('New title')
-    const quitting = confirmQuit()
-    await answer('discard')
-
-    expect(await quitting).toBe(true)
-    expect(rustDirty()).toBe(false)
-  })
 })
 
 describe('a title edit that goes on after a save', () => {
@@ -464,15 +489,143 @@ describe('a title edit that goes on after a save', () => {
     expect(unsaved()).toBe(true)
   })
 
-  it('is asked about again when it is kept after Don\'t Save', async () => {
+})
+
+describe("Don't Save during a quit that may still be cancelled", () => {
+  /** Rust stops a quit when a window that has answered reports an edit. */
+  const reports = () => called('set_dirty').filter((args) => args.edited).length
+  const dontSave = async () => {
     const quitting = confirmQuit()
     await answer('discard')
     expect(await quitting).toBe(true)
-    expect(unsaved()).toBe(false)
-
-    press('Enter') // another window cancelled the quit
     await settle()
-    expect(unsaved()).toBe(true)
+  }
+
+  beforeEach(async () => {
+    files['/docs/a.opml'] = opml('one')
+    pick = '/docs/a.opml'
+    await openDocument()
+    outliner.insert('two')
+    await settle()
+  })
+
+  it('leaves the document unsaved, in the title bar and for Rust', async () => {
+    await dontSave()
+
+    expect(isDirty()).toBe(true)
+    expect(rustDirty()).toBe(true)
+    expect(called('plugin:window|set_title').pop()?.value).toBe('• a.opml')
+    expect(files['/docs/a.opml']).not.toContain('two')
+  })
+
+  it.each([
+    ['a close', confirmClose],
+    ['another quit', confirmQuit],
+  ])('has %s ask again', async (_name, confirm) => {
+    await dontSave()
+
+    const asking = confirm()
+    expect(dialog()).not.toBeNull()
+    await answer('cancel')
+    expect(await asking).toBe(false)
+  })
+
+  it('has a save clear it', async () => {
+    await dontSave()
+    expect(await saveDocument()).toBe(true)
+
+    expect(files['/docs/a.opml']).toContain('two')
+    expect(rustDirty()).toBe(false)
+  })
+
+  it('outlasts a save that fails', async () => {
+    await dontSave()
+    mockIPC((cmd, args) => {
+      if (cmd === 'write_file') throw new Error('disk full')
+      return native(cmd, args as Record<string, unknown>)
+    })
+    expect(await saveDocument()).toBe(false)
+
+    expect(rustDirty()).toBe(true)
+  })
+
+  it('reports an edit made afterwards, which the answer was not about', async () => {
+    await dontSave()
+    const before = reports()
+    outliner.insert('three')
+    await settle()
+
+    expect(reports()).toBe(before + 1)
+    expect(rustDirty()).toBe(true)
+  })
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['without changes', () => saveDocument()],
+    ["after Don't Save", dontSave],
+  ])('does not take a save for another edit, in a document %s', async (_name, prepare) => {
+    await prepare()
+    const before = reports()
+    const saving = saveDocument()
+    await settle()
+    expect(await saving).toBe(true)
+
+    expect(reports()).toBe(before)
+    expect(rustDirty()).toBe(false)
+  })
+
+  describe('and a save that is still being written', () => {
+    let finishWrite: (error?: string) => void
+    beforeEach(async () => {
+      await saveDocument()
+      mockIPC((cmd, args) => {
+        if (cmd !== 'write_file') return native(cmd, args as Record<string, unknown>)
+        return new Promise<void>((resolve, reject) => {
+          finishWrite = (error) => (error ? reject(new Error(error)) : resolve())
+        })
+      })
+    })
+
+    it('counts as unsaved for Rust, but not as an edit', async () => {
+      const before = reports()
+      const saving = saveDocument()
+      expect([rustDirty(), isDirty(), reports()]).toEqual([true, true, before])
+      finishWrite()
+      await saving
+      expect([rustDirty(), isDirty(), reports()]).toEqual([false, false, before])
+    })
+
+    it('reports an edit made meanwhile', async () => {
+      const before = reports()
+      const saving = saveDocument()
+      outliner.insert('three')
+      await settle()
+      expect(reports()).toBe(before + 1)
+      finishWrite()
+      await saving
+      expect(rustDirty()).toBe(true)
+    })
+
+    it('reports the changes that a failed write leaves unsaved', async () => {
+      outliner.insert('three')
+      const saving = saveDocument()
+      const before = reports()
+      finishWrite('disk full')
+      await saving
+      expect(reports()).toBe(before + 1)
+      expect(rustDirty()).toBe(true)
+    })
+  })
+
+  it('does not take leaving a half-typed title for another edit', async () => {
+    typeTitle('New title')
+    await settle()
+    await dontSave()
+    const before = reports()
+    titleField().blur() // Rust moves the focus to the next window
+    await settle()
+
+    expect(reports()).toBe(before)
+    expect(rustDirty()).toBe(true)
   })
 })
 
@@ -507,6 +660,24 @@ describe('typing while Open is still reading the file', () => {
     expect(outliner.getLineText()).toBe('typed')
     expect(called('open_path_in_new_tab')).toEqual([{ path: '/docs/a.opml' }])
     expect(rustDirty()).toBe(true)
+  })
+
+  it('leaves a file that is not an outline to the new tab, which refuses it', async () => {
+    files['/docs/a.opml'] = '<html><body><p>hello</p></body></html>'
+    const opening = openDocument()
+    await settle()
+    outliner.setLineText('typed')
+    outliner.markChanged()
+    finishRead()
+    await opening
+    await settle()
+
+    expect(outliner.getLineText()).toBe('typed')
+    expect(called('open_path_in_new_tab')).toEqual([{ path: '/docs/a.opml' }])
+    expect(rustDirty()).toBe(true)
+    pick = null
+    expect(await saveDocument()).toBe(false) // still has no path to write to
+    expect(called('write_file')).toEqual([])
   })
 
   it('keeps a title that is still being typed', async () => {
