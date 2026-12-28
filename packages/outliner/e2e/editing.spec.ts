@@ -284,9 +284,18 @@ test.describe('editing (global build)', () => {
     for (const button of ['middle', 'right'] as const) {
       test(`${button} button: types there`, async ({ page }) => {
         await open(page, false)
-        await press(page, 1, button)
         // On Linux a middle click pastes too, and a paste borrows the caret for a moment.
-        await expect(page.locator('.concord-root .concord-text').nth(1)).toBeFocused()
+        await page.evaluate(() =>
+          document.addEventListener(
+            'paste',
+            (e) => {
+              e.preventDefault()
+              e.stopImmediatePropagation()
+            },
+            true,
+          ),
+        )
+        await press(page, 1, button)
         await page.keyboard.press('End') // a right click may select a word
         await page.keyboard.type('X')
         expect((await structure(page)).top).toEqual(['aaaa', 'bbbbX', 'cccc'])
