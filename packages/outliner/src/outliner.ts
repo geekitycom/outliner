@@ -11,7 +11,6 @@ import type {
   OutlinerPrefs,
 } from './types'
 import { Editor } from './editor'
-import { NO_DECLARATIONS, type Declarations } from './namespaces'
 import { Op } from './op'
 import { Script } from './script'
 import { NodeRef } from './noderef'
@@ -19,7 +18,7 @@ import { bindEvents } from './events'
 import { injectIconStyles } from './icons'
 import { installGlobals } from './globals'
 import { TitleRow } from './titleRow'
-import { parseXml } from './xml'
+import { EMPTY_ENVELOPE, parseXml, type Envelope } from './xml'
 import { textOf, type TextSelection } from './dom'
 import { register } from './runtime'
 import { holds, place, registerOutline, suspended } from './caret'
@@ -45,8 +44,8 @@ export interface InstanceState {
   // its absence. Computed fields (`COMPUTED_HEAD_FIELDS`) are deliberately
   // never written here -- see `Op.outlineToXml`/`xmlToOutline`.
   headers: OpmlHeaders
-  /** The `xmlns` attributes of the loaded file, for the next save. */
-  declarations: Declarations
+  /** What the loaded file had besides `headers` and the headlines. */
+  envelope: Envelope
   renderMode?: boolean
   changed: boolean
   /** Goes up on every change, so a save can tell whether there were any since. */
@@ -125,7 +124,7 @@ export class Outliner {
       prefs: {},
       callbacks: {},
       headers: { title: '' },
-      declarations: NO_DECLARATIONS,
+      envelope: EMPTY_ENVELOPE,
       renderMode: undefined,
       changed: false,
       revision: 0,

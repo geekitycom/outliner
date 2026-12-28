@@ -6,9 +6,8 @@ import { UP, DOWN, LEFT, RIGHT, FLATUP, FLATDOWN, COMPUTED_HEAD_FIELDS } from '.
 import { NodeAttributes } from './attributes'
 import { NodeRef } from './noderef'
 import { escapeXml } from './util'
-import { parseXml } from './xml'
-import { declarationsOn, startTag } from './namespaces'
-import type { Declarations } from './namespaces'
+import { attributesOf, extrasIn, headField, parseXml, withExtras } from './xml'
+import { startTag } from './namespaces'
 import { encodeQuotes, isAllowedUrl } from './markup'
 import { claim, drop, holds, place } from './caret'
 import {
@@ -230,7 +229,7 @@ export class Op {
   /** Everything in a snapshot that a save would write. */
   private saved({ tree }: Snapshot): string {
     const top = Array.from(tree.children) as HTMLLIElement[]
-    const { opml, body } = this.o.state.declarations
+    const { opml, body } = this.o.state.envelope
     const { scope } = startTag('body', body, startTag('opml', opml).scope)
     const headlines = top.map((n) => this.o.editor.opmlLine(n, scope)).join('')
     return headlines + this.expansionState(top)
@@ -1535,36 +1534,28 @@ export class Op {
     head['expansionState'] = this.expansionState(this.documentSubs(null))
     head['lastCursor'] = String(this.saveCursor())
 
-    let opml = ''
-    let indent = 0
-    const add = (s: string) => {
-      opml += '\t'.repeat(indent) + s + '\n'
-    }
-    const { declarations } = this.o.state
-    const opmlTag = startTag('opml', { version: '2.0', ...declarations.opml })
-    const headTag = startTag('head', declarations.head, opmlTag.scope)
-    const bodyTag = startTag('body', declarations.body, opmlTag.scope)
-    add('<?xml version="1.0"?>')
-    add(opmlTag.xml + '>')
-    indent++
-    add(headTag.xml + '>')
-    indent++
-    for (const name of Object.keys(head)) {
-      if (head[name] !== undefined) {
-        const field = startTag(name, declarations.fields[name] ?? {}, headTag.scope)
-        add(field.xml + '>' + escapeXml(head[name]) + '</' + field.name + '>')
-      }
-    }
-    indent--
-    add('</head>')
-    add(bodyTag.xml + '>')
-    indent++
-    for (const n of this.documentSubs(null)) opml += this.o.editor.opmlLine(n, bodyTag.scope, indent)
-    indent--
-    add('</body>')
-    indent--
-    add('</opml>')
-    return opml
+    const { envelope } = this.o.state
+    const { extras } = envelope
+    const opmlTag = startTag('opml', Object.assign({ version: '' }, envelope.opml, { version: '2.0' }))
+    const headTag = startTag('head', envelope.head, opmlTag.scope)
+    const bodyTag = startTag('body', envelope.body, opmlTag.scope)
+
+    const fields = Object.entries(head).map(([name, value]) => {
+      if (value === undefined) return ''
+      const { attributes = {}, content } = envelope.fields.get(name) ?? {}
+      const field = startTag(name, attributes, headTag.scope)
+      const xml = content?.text === value ? content.xml : escapeXml(value)
+      return `\t\t${field.xml}>${xml}</${field.name}>\n`
+    })
+    const headlines = this.documentSubs(null).map((n) =>
+      this.o.editor.opmlLine(n, bodyTag.scope, 2),
+    )
+    const parts = [
+      `\t${headTag.xml}>\n${withExtras(fields, extras.head, '\t\t')}\t</head>\n`,
+      `\t${bodyTag.xml}>\n${withExtras(headlines, extras.body, '\t\t')}\t</body>\n`,
+    ]
+    const opml = `${opmlTag.xml}>\n${withExtras(parts, extras.opml, '\t')}</opml>\n`
+    return '<?xml version="1.0"?>\n' + withExtras([opml], extras.file, '')
   }
 
   /** False, with nothing changed, if `xmlText` does not parse.
@@ -1582,53 +1573,70 @@ export class Op {
     this.hoistStack = []
     this.root.replaceChildren()
 
-    // 'title' is looked up leniently (a bare <title> outside <head> is also
-    // accepted, matching legacy Concord documents) and seeded first, so it's
-    // always present -- and always the first key, matching the order every
-    // other load/save path produces -- even if <head> is missing or
-    // malformed.
-    const head = doc.querySelector('head')
-    const titleEl =
-      Array.from(head?.children ?? []).find((child) => child.tagName === 'title') ??
-      doc.querySelector('title')
-    const headers: OpmlHeaders = { title: titleEl?.textContent ?? '' }
-    const body = doc.querySelector('body')
-    const declarations: Declarations = {
-      opml: declarationsOn(doc.documentElement),
-      head: declarationsOn(head),
-      body: declarationsOn(body),
-      fields: {},
+    // The parts are looked for where OPML has them first, because another
+    // program's elements may contain elements of the same name. Only then
+    // anywhere, matching legacy Concord documents.
+    const find = (name: string, ...parents: Array<Element | null>): Element | null => {
+      for (const parent of parents) {
+        const child = Array.from(parent?.children ?? []).find((el) => el.tagName === name)
+        if (child) return child
+      }
+      return doc.querySelector(name)
     }
-    if (head) {
-      for (const child of Array.from(head.children)) {
-        const name = child.tagName
-        declarations.fields[name] = declarationsOn(child)
-        // Computed fields are regenerated at save time (see
-        // outlineToXml/COMPUTED_HEAD_FIELDS) -- consumed below for their
-        // *effect* (expansion state, cursor restore), never stored as if the
-        // user authored them, so getHeaders() doesn't report them after a
-        // round trip.
-        if (name === 'title' || COMPUTED_HEAD_FIELDS.has(name)) continue
-        headers[name] = child.textContent ?? ''
+    const body = find('body', doc.documentElement)
+    const opml = body?.parentElement ?? doc.documentElement
+    const head = find('head', opml)
+    const titleEl = find('title', head, opml)
+
+    // Of a field that is there more than once, one is in `headers`: the first
+    // title, and the last of any other. The rest are kept as they are.
+    // Computed fields are regenerated at save time (see
+    // outlineToXml/COMPUTED_HEAD_FIELDS) -- consumed below for their *effect*
+    // (expansion state, cursor restore), never stored as if the user authored
+    // them, so getHeaders() doesn't report them after a round trip.
+    const authored = new Map<string, Element>()
+    const computed = new Set<Element>()
+    for (const child of Array.from(head?.children ?? [])) {
+      if (COMPUTED_HEAD_FIELDS.has(child.tagName)) computed.add(child)
+      else if (child.tagName !== 'title') {
+        authored.delete(child.tagName) // so that it takes the place of the last one
+        authored.set(child.tagName, child)
       }
     }
+    // 'title' is always present, and always the first key, matching the order
+    // every other load/save path produces, even if <head> is missing.
+    const headers: OpmlHeaders = { title: titleEl?.textContent ?? '' }
+    for (const [name, el] of authored) headers[name] = el.textContent ?? ''
+
+    const fields = new Map(Array.from([...computed, ...authored.values()], (el) => [el.tagName, headField(el)]))
+    if (titleEl) fields.set('title', headField(titleEl))
+    const outlines = Array.from(body?.children ?? []).filter(
+      (el) => el.tagName.toLowerCase() === 'outline',
+    )
     this.o.state.headers = headers
-    this.o.state.declarations = declarations
+    this.o.state.envelope = {
+      opml: attributesOf(opml),
+      head: attributesOf(head),
+      body: attributesOf(body),
+      fields,
+      extras: {
+        file: extrasIn(doc, [doc.documentElement]),
+        opml: extrasIn(opml, [head, body], new Set(titleEl ? [titleEl] : [])),
+        head: head ? extrasIn(head, [titleEl, ...authored.values()], computed) : [],
+        body: body ? extrasIn(body, outlines) : [],
+      },
+    }
     // The one notification for "head data changed" on load -- also what
     // switches the title row from a stale previous document's title back to
     // this one's (see Outliner.fireHeadChange).
     this.o.fireHeadChange(this.getHeaders())
 
-    if (body) {
-      for (const outline of Array.from(body.children)) {
-        if (outline.tagName.toLowerCase() === 'outline') {
-          this.root.appendChild(this.o.editor.build(outline, true, undefined, flInsertRawHtml))
-        }
-      }
+    for (const outline of outlines) {
+      this.root.appendChild(this.o.editor.build(outline, true, undefined, flInsertRawHtml))
     }
     this.o.state.changed = false
 
-    const expansionState = doc.querySelector('expansionState')
+    const expansionState = find('expansionState', head)
     if (expansionState && expansionState.textContent) {
       const states = expansionState.textContent.split(/\s*,\s*/)
       let nodeId = 1
@@ -1647,7 +1655,7 @@ export class Op {
     if (flSetFocus) {
       const first = this.root.querySelector('.concord-node') as HTMLLIElement | null
       if (first) this.setCursor(first)
-      const lastCursor = doc.querySelector('lastCursor')
+      const lastCursor = find('lastCursor', head)
       if (lastCursor && lastCursor.textContent) {
         const ix = parseInt(lastCursor.textContent)
         if (!isNaN(ix)) {

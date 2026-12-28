@@ -2,7 +2,8 @@
 // Ported from Concord's ConcordEditor.
 import type { Outliner } from './outliner'
 import { escapeXml } from './util'
-import { namespacesUsedBy, startTag, type Namespaces } from './namespaces'
+import { declarationsIn, namespacesUsedBy, startTag, type Namespaces } from './namespaces'
+import { extrasIn, withExtras } from './xml'
 import { iconHtml, setIcon } from './icons'
 import { parseInert, renderInline } from './markup'
 import { sharedClipboard } from './clipboard'
@@ -13,10 +14,12 @@ import {
   closestNode,
   directChild,
   getNodeAttributes,
+  getNodeExtras,
   getNodeNamespaces,
   iconOf,
   nodeParents,
   setNodeAttributes,
+  setNodeExtras,
   setNodeNamespaces,
   textOf,
   wrapperOf,
@@ -140,9 +143,10 @@ export class Editor {
         title = ''
       }
     }
-    const { declarations } = this.o.state
-    const root = startTag('opml', { version: '2.0', ...declarations.opml })
-    const body = startTag('body', declarations.body, root.scope)
+    // Only the namespaces: the rest of the envelope is about the whole file.
+    const { envelope } = this.o.state
+    const root = startTag('opml', { version: '2.0', ...declarationsIn(envelope.opml) })
+    const body = startTag('body', declarationsIn(envelope.body), root.scope)
     let opml = '<?xml version="1.0"?>\n' + root.xml + '>\n<head>\n'
     opml += '<title>' + escapeXml(title) + '</title>\n'
     opml += '</head>\n' + body.xml + '>\n'
@@ -172,23 +176,22 @@ export class Editor {
     let opml = ''
     const tab = () => '\t'.repeat(indent)
 
-    let subheads: HTMLLIElement[]
+    const subheads = this.o.op.documentSubs(node)
+    const extras = flsubsonly ? [] : getNodeExtras(node)
     if (!flsubsonly) {
       const attributes = Object.assign({ text }, getNodeAttributes(node), { text })
       const tag = startTag('outline', attributes, scope, getNodeNamespaces(node))
       opml += tab() + tag.xml
       scope = tag.scope
-      subheads = this.o.op.documentSubs(node)
-      if (subheads.length === 0) {
+      if (subheads.length === 0 && extras.length === 0) {
         return opml + '/>\n'
       }
       opml += '>\n'
-    } else {
-      subheads = this.o.op.documentSubs(node)
     }
 
     const childIndent = indent + 1
-    for (const sub of subheads) opml += this.opmlLine(sub, scope, childIndent)
+    const lines = subheads.map((sub) => this.opmlLine(sub, scope, childIndent))
+    opml += withExtras(lines, extras, '\t'.repeat(childIndent))
 
     if (!flsubsonly) {
       opml += '\t'.repeat(childIndent) + '</outline>\n'
@@ -338,6 +341,7 @@ export class Editor {
     const childOutlines = Array.from(outline.children).filter(
       (c) => c.tagName.toLowerCase() === 'outline',
     )
+    setNodeExtras(node, extrasIn(outline, childOutlines))
     for (const child of childOutlines) {
       children.appendChild(this.build(child, collapsed, level + 1, flInsertRawHtml))
     }

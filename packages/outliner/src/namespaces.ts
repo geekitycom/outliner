@@ -10,17 +10,6 @@ import type { OpmlAttributes } from './types'
 /** Prefix to namespace URI. The default namespace has the prefix ''. */
 export type Namespaces = ReadonlyMap<string, string>
 
-/** The `xmlns` attributes a file had outside its headlines. */
-export interface Declarations {
-  opml: OpmlAttributes
-  head: OpmlAttributes
-  body: OpmlAttributes
-  /** Those on the elements of `<head>`, by element name. */
-  fields: Record<string, OpmlAttributes>
-}
-
-export const NO_DECLARATIONS: Declarations = { opml: {}, head: {}, body: {}, fields: {} }
-
 const XML_URI = 'http://www.w3.org/XML/1998/namespace'
 const XMLNS_URI = 'http://www.w3.org/2000/xmlns/'
 
@@ -56,13 +45,9 @@ function mayDeclare(prefix: string, uri: string): boolean {
   return prefix === '' || escapeXmlAttribute(uri) !== ''
 }
 
-/** The declarations on an element of a loaded file, as attributes. */
-export function declarationsOn(el: Element | null): OpmlAttributes {
-  const found: OpmlAttributes = {}
-  for (const { name, value } of Array.from(el?.attributes ?? [])) {
-    if (declares(name) !== null) found[name] = value
-  }
-  return found
+/** The attributes that are namespace declarations. */
+export function declarationsIn(attributes: OpmlAttributes): OpmlAttributes {
+  return Object.fromEntries(Object.entries(attributes).filter(([name]) => declares(name) !== null))
 }
 
 /** What the prefixes of an element's attributes mean, wherever declared. */

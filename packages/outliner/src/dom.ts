@@ -1,5 +1,6 @@
 // Vanilla DOM helpers that replace the jQuery idioms Concord relied on.
 import type { OpmlAttributes } from './types'
+import type { Extra } from './xml'
 
 /** Build a single element from an HTML string. */
 export function htmlToElement<T extends Element = HTMLElement>(html: string): T {
@@ -132,6 +133,17 @@ export function setNodeNamespaces(li: Element, namespaces: Record<string, string
   if (Object.keys(namespaces).length > 0) {
     li.setAttribute('data-opml-ns', JSON.stringify(namespaces))
   }
+}
+
+/** What a headline had inside it besides other headlines (see xml.ts). On the
+ *  element as well, so that it goes wherever the headline or a copy of it goes. */
+export function getNodeExtras(li: Element): Extra[] {
+  return JSON.parse(li.getAttribute('data-opml-extras') ?? '[]') as Extra[]
+}
+
+export function setNodeExtras(li: Element, extras: Extra[]): void {
+  if (extras.length > 0) li.setAttribute('data-opml-extras', JSON.stringify(extras))
+  else li.removeAttribute('data-opml-extras')
 }
 
 // --- selection helpers ------------------------------------------------------

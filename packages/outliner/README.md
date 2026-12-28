@@ -360,6 +360,23 @@ To set the real namespace, set an `xmlns:x` attribute on the same headline. In a
 name that XML does not allow, such as `my note`, each character that is not allowed
 is saved as `_`.
 
+**Content the outliner does not understand.** Other programs may put more in a file
+than the outliner uses. `toOpml()` writes it back: attributes on `<opml>`, `<head>`,
+`<body>` and `<head>` fields, elements inside a `<head>` field, a field that is there
+twice, elements and text beside or inside headlines, comments, and processing
+instructions. What is inside a headline goes with it when you move, copy or undo it.
+What is directly in `<body>` stays with the document, even after `wipe()`.
+
+It stays where it was, counted from the start of the headline or element that holds
+it. If you add or remove headlines before it, it can end up beside a different one. A
+file saved with `version="1.0"` or another version still becomes `version="2.0"`.
+Copied elements repeat the `xmlns` declarations they need. `insertXml()` takes only
+headlines, with what is inside them.
+
+`getHeaders()` shows none of this. For a field that is there twice, it has the text of
+the last one (for `title`, the first), and `setHeaders()` changes that one. A field
+keeps its attributes when you change its text, but not the elements that were in it.
+
 **Reacting to a head change.** `OutlinerCallbacks.opHeadChange(headers)`
 (alongside `opInsert`/`opExpand`/`opReorg`/…, see `setCallbacks()`) fires
 whenever authored head data changes — `setTitle()`, `setHeaders()`, or a

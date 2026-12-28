@@ -4,7 +4,7 @@ import { getKeystroke, beep } from './util'
 import { UP, DOWN, LEFT, RIGHT, IS_MAC, IS_MOBILE } from './constants'
 import { outlinerForRoot } from './runtime'
 import { owner } from './caret'
-import { applyRange, textOf } from './dom'
+import { applyRange, getNodeExtras, setNodeExtras, textOf } from './dom'
 import { iconHtml } from './icons'
 import type { KeystrokeEvent } from './types'
 
@@ -81,6 +81,7 @@ export function handleKeydown(event: KeyboardEvent): void {
       const cmdBackspace = (): boolean => {
         const before = op.snapshot()
         const rightString = op.getLineText() ?? ''
+        const right = op.getCursor()
         if (op.countSubs() > 0) return false
         if (!op.go(UP, 1)) return false
         if (op.countSubs() > 0) {
@@ -88,6 +89,8 @@ export function handleKeydown(event: KeyboardEvent): void {
           return false
         }
         op.setLineText((op.getLineText() ?? '') + rightString)
+        const left = op.getCursor()
+        if (left && right) setNodeExtras(left, [...getNodeExtras(left), ...getNodeExtras(right)])
         op.go(DOWN, 1)
         op.deleteLine()
         o.state.change = before
@@ -165,6 +168,7 @@ export function handleKeydown(event: KeyboardEvent): void {
           if (icon) icon.outerHTML = iconHtml('caret-right')
           cursor.insertAdjacentElement('beforebegin', cloned)
           op.attributes.makeEmpty()
+          setNodeExtras(cursor, [])
           op.deleteSubs()
           o.state.change = before
           op.focusCursor()
