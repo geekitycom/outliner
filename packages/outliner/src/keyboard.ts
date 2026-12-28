@@ -6,9 +6,11 @@ import { outlinerForRoot } from './runtime'
 import { owner } from './caret'
 import { iconHtml } from './icons'
 import { textOf } from './dom'
+import type { Editor } from './editor'
 import type { KeystrokeEvent } from './types'
 
-function caretPosition(node: Element): number {
+/** The caret's index into the headline's text as `getLineText()` returns it. */
+function caretPosition(editor: Editor, node: Element): number {
   const sel = window.getSelection()
   if (!sel || sel.rangeCount === 0) return 0
   const range = sel.getRangeAt(0)
@@ -17,7 +19,7 @@ function caretPosition(node: Element): number {
   pre.setEnd(range.endContainer, range.endOffset)
   const tmp = document.createElement('div')
   tmp.appendChild(pre.cloneContents())
-  return tmp.innerHTML.length
+  return editor.unescape(tmp.innerHTML).length
 }
 
 export function handleKeydown(event: KeyboardEvent): void {
@@ -185,7 +187,7 @@ export function handleKeydown(event: KeyboardEvent): void {
           const cursor = op.getCursor()
           const text = cursor ? textOf(cursor) : null
           if (text) {
-            const ixcaret = caretPosition(text)
+            const ixcaret = caretPosition(o.editor, text)
             const linetext = op.getLineText() ?? ''
             const leftString = stringMid(linetext, 1, ixcaret)
             const rightString = stringDelete(linetext, 1, ixcaret)

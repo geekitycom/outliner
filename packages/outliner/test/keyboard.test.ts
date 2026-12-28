@@ -316,4 +316,17 @@ describe('keydown dispatch: nothing reaches an outline nobody is looking at', ()
     expect(headlineCount(b)).toBe(1)
     release()
   })
+
+  it('Cmd-Return splits a headline at the caret when it contains < or &', () => {
+    const text = 'a <u> & b, then c'
+    const o = mount(opml('<outline text="a &lt;u&gt; &amp; b, then c"/>'))
+    o.setTextMode(true)
+    const field = o.root.querySelector<HTMLElement>('.concord-text')!
+    field.focus()
+    window.getSelection()!.collapse(field.firstChild, text.indexOf('then'))
+
+    keydown(KEY.return, { metaKey: true })
+
+    expect(topTexts(o.toOpml())).toEqual(['a <u> & b, ', 'then c'])
+  })
 })
