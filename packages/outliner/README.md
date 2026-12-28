@@ -274,7 +274,8 @@ view operations act on the hoisted view*; `find()` is the deliberate exception
 in the other direction (see Finding below). `expandToLevel()` also nests
 correctly: it always operates on
 whatever's currently at the top of the view (the real root, or the hoisted
-node), the same as `expand()`/`collapse()` do.
+node), the same as `expand()`/`collapse()` do. Toggling render mode keeps the
+hoist and the cursor where they are.
 
 ### Saving
 
@@ -363,7 +364,10 @@ anything: `getTitle()`, `getHeaders()` and `hasChanged()` stay side-effect-free
 and can report a value the row has since been typed over. That's deliberate:
 settling an edit changes the document, which a getter must not do.
 
-Hoisting or de-hoisting mid-edit commits the edit to the text it began on.
+Hoisting, de-hoisting or toggling render mode mid-edit leaves the edit open, so
+the row goes on showing what is being typed, and commits it to the text it began
+on. The row then shows what the view has moved to. Turning the row off mid-edit
+commits the edit too.
 
 With `prefs: { readonly: true }` the row **cannot be typed into at all** — not
 merely "typing is discarded on commit" — matching the outline below it, and

@@ -7,11 +7,28 @@ type PageOutliner = {
     getTitle(): string
     loadOpml(x: string): void
     hoist(): boolean
+    deHoist(): boolean
+    setReadonly(on: boolean): void
+    setRenderMode(on: boolean): boolean
+    prefs(p: { titleRow: boolean }): unknown
+    save(id: string, url: string): Promise<unknown>
   }
 }
 
 function toOpml(page: Page): Promise<string> {
   return page.evaluate(() => (window as unknown as PageOutliner).outliner.toOpml())
+}
+
+/** The title and every headline, as the outline would save them. */
+async function saved(page: Page) {
+  const xml = await toOpml(page)
+  return page.evaluate((text) => {
+    const doc = new DOMParser().parseFromString(text, 'application/xml')
+    return {
+      title: doc.querySelector('head > title')?.textContent,
+      lines: Array.from(doc.querySelectorAll('outline')).map((e) => e.getAttribute('text')),
+    }
+  }, xml)
 }
 
 // What is left in this file after caret ownership became push-based
@@ -72,6 +89,76 @@ test.describe('title row', () => {
     await page.keyboard.press('Escape')
     await expect(title).toHaveText('My Document')
     expect(await toOpml(page)).toContain('<title>My Document</title>')
+  })
+
+  // An app can do any of these from a menu or a timer while the user types. The
+  // rest of what they type must reach the text they are editing, not replace the
+  // headline under the cursor.
+  const interruptions = {
+    hoist: (o: PageOutliner['outliner']) => o.hoist(),
+    'de-hoist': (o: PageOutliner['outliner']) => o.deHoist(),
+    'render toggle': (o: PageOutliner['outliner']) => o.setRenderMode(false),
+    save: (o: PageOutliner['outliner']) => o.save('1', '/save'),
+  }
+  for (const [name, interrupt] of Object.entries(interruptions)) {
+    for (const hoisted of [false, true]) {
+      for (const save of ['never', 'before', 'after']) {
+        for (const end of ['Enter', 'Escape', 'blur']) {
+          const where = hoisted ? 'headline' : 'title'
+          test(`${name} while typing the ${where}, saved ${save}, ended by ${end}`, async ({ page }) => {
+            await page.route('**/save', (route) => route.fulfill({ json: {} }))
+            await page.goto('/e2e/fixtures/title-row.html')
+            const outliner = await page.evaluateHandle(
+              () => (window as unknown as PageOutliner).outliner,
+            )
+            const saveNow = () => outliner.evaluate((o) => o.save('1', '/save'))
+            if (hoisted) await outliner.evaluate((o) => o.hoist())
+            const title = page.locator('.concord-title-row .concord-text')
+            await title.click()
+            await page.keyboard.press('ControlOrMeta+a')
+            await page.keyboard.type('Budget')
+            if (save === 'before') await saveNow()
+            await outliner.evaluate(interrupt)
+            if (save === 'after') await saveNow()
+            await page.keyboard.type(' 2027')
+            await expect(title).toHaveText('Budget 2027')
+            if (end === 'blur') await title.blur()
+            else await page.keyboard.press(end)
+
+            const text = end === 'Escape' ? null : 'Budget 2027'
+            expect(await saved(page)).toEqual(
+              hoisted
+                ? { title: 'My Document', lines: [text ?? 'a', 'a1'] }
+                : { title: text ?? 'My Document', lines: ['a', 'a1'] },
+            )
+          })
+        }
+      }
+    }
+  }
+
+  // These take the field away, so the edit has to end. Nothing already typed may
+  // be lost except where the host asked for that.
+  test('hiding the row while typing keeps the text', async ({ page }) => {
+    await page.goto('/e2e/fixtures/title-row.html')
+    await page.locator('.concord-title-row .concord-text').click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.type('Budget')
+    await page.evaluate(() =>
+      (window as unknown as PageOutliner).outliner.prefs({ titleRow: false }),
+    )
+    expect(await saved(page)).toEqual({ title: 'Budget', lines: ['a', 'a1'] })
+  })
+
+  test('readonly while typing refuses the text and everything typed after', async ({ page }) => {
+    await page.goto('/e2e/fixtures/title-row.html')
+    const title = page.locator('.concord-title-row .concord-text')
+    await title.click()
+    await page.keyboard.type('Budget')
+    await page.evaluate(() => (window as unknown as PageOutliner).outliner.setReadonly(true))
+    await page.keyboard.type(' 2027')
+    await expect(title).toHaveText('My Document')
+    expect(await saved(page)).toEqual({ title: 'My Document', lines: ['a', 'a1'] })
   })
 
   // A native Save/Open panel takes focus away from the field without a blur

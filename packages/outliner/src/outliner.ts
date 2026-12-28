@@ -255,6 +255,11 @@ export class Outliner {
     this.titleRowCtl.refresh()
   }
 
+  /** Keep an open title-row edit on its headline when a redraw replaces it. */
+  retargetTitleRow(rebuilt: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
+    this.titleRowCtl.retarget(rebuilt)
+  }
+
   /** Subscribe to authored head-data changes (see `fireHeadChange`). Internal
    *  composition mechanism, not part of the public API -- library consumers
    *  should set `OutlinerCallbacks.opHeadChange` instead, which fires
@@ -343,7 +348,7 @@ export class Outliner {
       }
       this.titleRowCtl.refresh()
     } else {
-      this.titleRowCtl.abortEdit()
+      this.titleRowCtl.endEdit()
       this.titleRowCtl.element.remove()
     }
   }

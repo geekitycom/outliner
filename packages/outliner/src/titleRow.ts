@@ -196,7 +196,7 @@ export class TitleRow {
     if (node) {
       // No isConnected guard here, deliberately: a hoisted headline is
       // *supposed* to be detached. applyHoist() stashes the displaced part of
-      // the tree in a DocumentFragment and restores it on de-hoist, so the
+      // the tree in a detached list and restores it on de-hoist, so the
       // node this edit targets is off-document for the whole hoist. Skipping
       // detached nodes silently dropped every rename made while hoisted.
       const t = textOf(node)
@@ -226,9 +226,21 @@ export class TitleRow {
     if (!release) return
     this.release = null
     this.editTarget = null
-    this.text.textContent = this.committedText
     release()
     drop(this.text) // the blur reaches commit(), already a no-op: the claim is gone
+    this.refresh()
+  }
+
+  /** End the edit, keeping what was typed, because the row is going away. */
+  endEdit(): void {
+    drop(this.text) // -> blur -> commit()
+    this.commit() // for an edit whose focus went away without a blur
+  }
+
+  /** Follow the headline being edited to the element that has replaced it. */
+  retarget(rebuilt: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
+    if (this.editTarget) this.editTarget = rebuilt(this.editTarget) ?? this.editTarget
+    this.refresh()
   }
 
   /**
@@ -261,7 +273,7 @@ export class TitleRow {
    * outline's keystroke dispatch with no way left to end it.
    */
   setReadonly(readonly: boolean): void {
-    // Before the attribute flips, while `abortEdit()` can still put the previous
+    // Before the attribute flips, while `abortEdit()` can still put the document's
     // text back into a field the browser will let it write to.
     if (readonly) this.abortEdit()
     this.text.setAttribute('contenteditable', readonly ? 'false' : 'true')
@@ -289,15 +301,14 @@ export class TitleRow {
    * where keeping it would be wrong — the edit belongs to the document being
    * replaced.
    *
-   * A hoist or de-hoist mid-edit settles it the same way. The row is about to
-   * show something else, so the caret goes back to the outline.
+   * A hoist or de-hoist mid-edit does not end the edit, although the row should
+   * now show something else. Giving the caret back to the outline would make the
+   * user's next key replace the cursor headline. What they type goes on reaching
+   * `editTarget`, and `commit()` refreshes the row.
    */
   refresh(): void {
     if (this.editing()) {
-      if (holds(this.text)) {
-        if (this.editTarget === this.o.op.hoistedNode()) return
-        drop(this.text) // -> blur -> commit()
-      }
+      if (holds(this.text)) return
       this.commit()
     }
     const text = this.currentText()

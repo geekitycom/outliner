@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { Outliner } from '../src'
 import { mount, opml, bodyTree, headlineCount, keydown, KEY } from './helpers'
 
@@ -409,18 +409,49 @@ describe('title row (opt-in via prefs.titleRow)', () => {
     expect(o.hasChanged()).toBe(false)
   })
 
-  it('a hoist mid-edit commits the edit and shows the hoisted headline', () => {
+  it('a hoist mid-edit leaves the edit open on the title', () => {
     const { o, el } = savedMidEdit()
-    el.textContent = 'Budget 2027'
     o.hoist()
+    expect(document.activeElement).toBe(el)
+    expect(el.textContent).toBe('Budget')
+
+    el.textContent = 'Budget 2027'
+    editTitleRow(o, 'Budget 2027', 'Enter')
     expect(o.getTitle()).toBe('Budget 2027')
     expect(el.textContent).toBe('p')
-    expect(document.activeElement).not.toBe(el)
+    expect(bodyTree(o.toOpml()).map((n) => n.text)).toEqual(['p'])
+  })
 
-    editTitleRow(o, 'p renamed', 'Enter')
+  it('a de-hoist mid-edit leaves the edit open on the headline', () => {
+    const { o, el } = savedMidEdit()
+    el.blur()
+    o.hoist()
+    el.focus()
+    el.textContent = 'p 1'
     o.deHoist()
+    expect(document.activeElement).toBe(el)
+
+    el.textContent = 'p 12'
+    el.blur()
+    expect(bodyTree(o.toOpml()).map((n) => n.text)).toEqual(['p 12'])
+    expect(savedTitle(o)).toBe('Budget')
+    expect(el.textContent).toBe('Budget')
+  })
+
+  it('Esc after a hoist mid-edit restores the title and shows the hoisted headline', () => {
+    const { o, el } = savedMidEdit()
+    o.hoist()
+    editTitleRow(o, 'Budget 2027', 'Escape')
+    expect(savedTitle(o)).toBe('Doc')
+    expect(el.textContent).toBe('p')
+  })
+
+  it('turning the row off mid-edit keeps what was typed', () => {
+    const { o, el } = savedMidEdit()
+    el.textContent = 'Budget 2027'
+    o.prefs({ titleRow: false })
     expect(savedTitle(o)).toBe('Budget 2027')
-    expect(bodyTree(o.toOpml()).map((n) => n.text)).toEqual(['p renamed'])
+    expect(o.hasChanged()).toBe(true)
   })
 
   it('toggling render mode mid-edit keeps a rename of the hoisted headline', () => {
@@ -431,23 +462,11 @@ describe('title row (opt-in via prefs.titleRow)', () => {
     el.focus()
     el.textContent = 'renamed'
     o.setRenderMode(false)
+    expect(document.activeElement).toBe(el)
+    el.textContent = 'renamed twice'
     el.blur()
-    expect(bodyTree(o.toOpml()).map((n) => n.text)).toEqual(['renamed'])
+    expect(bodyTree(o.toOpml()).map((n) => n.text)).toEqual(['renamed twice'])
     expect(o.hasChanged()).toBe(true)
-  })
-
-  it('save() posts a title typed but not yet blurred out of', async () => {
-    const { o, el } = savedMidEdit()
-    el.textContent = 'Budget 2027'
-    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'))
-    try {
-      await o.save('id', '/save')
-      const body = fetched.mock.calls[0]?.[1]?.body as URLSearchParams
-      expect(body?.get('opml')).toContain('<title>Budget 2027</title>')
-    } finally {
-      fetched.mockRestore()
-      el.blur()
-    }
   })
 
   it('an edit started on the title lands on the title, even if a hoist intervenes', () => {

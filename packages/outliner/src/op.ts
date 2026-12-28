@@ -457,6 +457,17 @@ export class Op {
     return childNodes(this.hoistStack[level]?.stash ?? this.root)
   }
 
+  /** Every headline of the complete document, from top to bottom. */
+  private documentNodes(): HTMLLIElement[] {
+    const nodes: HTMLLIElement[] = []
+    const add = (node: HTMLLIElement) => {
+      nodes.push(node)
+      this.documentSubs(node).forEach(add)
+    }
+    this.documentSubs(null).forEach(add)
+    return nodes
+  }
+
   /** Hoist to the cursor. False if there is no cursor, or it has no subs. */
   hoist(): boolean {
     const node = this.getCursor()
@@ -1316,33 +1327,28 @@ export class Op {
 
   // --- redraw & misc --------------------------------------------------------
 
+  /** Rebuild every headline, keeping the hoists, the cursor and an open
+   *  title-row edit on the headlines they were on. */
   redraw(): void {
-    const visible = Array.from(
-      this.root.querySelectorAll('.concord-node'),
-    ).filter((n) => (n as HTMLElement).offsetParent !== null || n.isConnected)
-    let cursorIndex = 1
-    let ct = 1
-    for (const n of visible) {
-      if (n.classList.contains('concord-cursor')) {
-        cursorIndex = ct
-        break
-      }
-      ct++
-    }
+    const before = this.documentNodes()
+    const cursor = this.getCursor()
+    const hoisted = this.hoistStack.map((frame) => frame.node)
     // Through toOpml(), which settles a title-row edit: the headline it may be
     // renaming is about to be replaced.
     const xml = this.o.toOpml()
     const wasChanged = this.changed()
     this.xmlToOutline(xml)
-    const visible2 = Array.from(this.root.querySelectorAll('.concord-node'))
-    ct = 1
-    for (const n of visible2) {
-      if (cursorIndex === ct) {
-        this.setCursor(n as HTMLLIElement)
-        break
-      }
-      ct++
-    }
+    const after = this.documentNodes()
+    const rebuilt = (node: HTMLLIElement): HTMLLIElement | undefined => after[before.indexOf(node)]
+    // OPML does not say what is expanded inside a collapsed headline, which may be
+    // the one the view is hoisted into.
+    after.forEach((node, i) => {
+      node.classList.toggle('collapsed', before[i].classList.contains('collapsed'))
+    })
+    for (const node of hoisted) this.hoistStack.push(this.applyHoist(rebuilt(node)!))
+    this.o.retargetTitleRow(rebuilt)
+    const at = (cursor && rebuilt(cursor)) ?? childNodes(this.root)[0]
+    if (at) this.setCursor(at)
     if (wasChanged) this.markChanged()
   }
 
