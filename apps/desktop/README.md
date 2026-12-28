@@ -695,8 +695,9 @@ that look loose:
 - `style-src 'unsafe-inline'`. The library injects a `<style>` element for its icons and another for
   its preferences. If `index.html` ever gains a `<style>` element, Tauri will add a nonce to this
   directive and browsers then ignore `'unsafe-inline'`, so keep styles in CSS files.
-- `img-src https:`. Outlines can contain remote images. It also means a script that did run could
-  still send data out in an image URL. The path grants in design note 6 are what limit how much it
+- `img-src https: http:`. Outlines can contain remote images, and those from older tools often use
+  `http:` addresses. Blocking `http:` would protect nothing while `https:` is open. Either one means
+  a script that did run could still send data out in an image URL. The path grants in design note 6 are what limit how much it
   could have to send.
 
 In `tauri dev` the pages come from Vite and Tauri's policy never reaches them, so `vite.config.ts`
