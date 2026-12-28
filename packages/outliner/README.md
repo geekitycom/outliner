@@ -186,6 +186,46 @@ render-mode toggle, undo, cut/copy/paste, OPML import/export, attributes, header
 title, find/find-again, `visitAll`/`visitToSummit`, and remote `open`/`save`
 (now `fetch`-based).
 
+### Untrusted outlines
+
+Headline text is treated as untrusted, however it arrives: `loadOpml()`,
+`open()`, `insertXml()`, `insert()`, `insertText()`, `setLineText()`, a paste, or
+the title row. With render mode on (the default) this inline markup is rendered:
+
+| Tag | Attributes | URLs |
+| --- | --- | --- |
+| `b` `strong` `i` `em` `strike` `del` | none | |
+| `a` | `href` `target` `rel` `class` `title` | relative, `http:`, `https:`, `mailto:` |
+| `img` | `src` `alt` `width` `height` `border` `align` `hspace` `vspace` `class` `title` | relative, `http:`, `https:`, `data:` for PNG, JPEG, GIF, WebP, AVIF and BMP |
+
+A tag with anything else on it stays in the headline as visible text. It is not
+stripped down to the allowed parts, because the outline is saved from what is on
+screen, and anything stripped would be missing from the saved file. For the same
+reason, a tag is also shown as text if rendering it would lose something, such as
+a repeated attribute or a `"` inside an attribute value. A `class` that starts with one of
+the outliner's own class names (`concord-node`, `selected`) is refused too.
+
+Clicking a link opens it only if its URL is one the table allows, in a new tab
+that has no `window.opener`. `link()` ignores any other URL, and `insertImage()`
+inserts the markup as text. The rules live in `src/markup.ts`.
+
+Two features run code on purpose. Do not expose them to outlines you do not trust:
+
+- **`rawHtml`**, the last argument of `loadOpml()` and `insert()`, is for trusted
+  HTML only. It assigns headline text to `innerHTML` as is, so any script in it
+  runs with your page's privileges. Use it only for HTML your app wrote itself.
+- **`runSelection()`** passes the cursor headline to `eval()`. It is a Concord
+  feature and it is **bound to Cmd-/ and Ctrl-/ by default**. If your users open
+  outlines from other people, turn the key off:
+
+  ```ts
+  outliner.setCallbacks({
+    opKeystroke: (event) => {
+      if (event.keystroke === 'run-selection') event.captured = true
+    },
+  })
+  ```
+
 ### Expanding and collapsing
 
 `expand()`/`collapse()` act on the cursor headline. The bulk forms act on more
@@ -481,6 +521,7 @@ verifiable method-for-method; the public `Outliner` facade is the modern surface
 | `op.ts` | operations (cursor movement, edit, reorg, OPML I/O, undo) — from `ConcordOp` |
 | `editor.ts` | DOM build/serialize, selection, drag, paste — from `ConcordEditor` |
 | `events.ts` | pointer/paste/drag wiring via native event delegation — from `ConcordEvents` |
+| `markup.ts` | which inline markup and URLs in headline text are rendered (see Untrusted outlines) |
 | `keyboard.ts` | the global keydown command switch |
 | `attributes.ts` / `noderef.ts` | per-node OPML attributes; the callback node handle |
 | `script.ts` | comment nodes |

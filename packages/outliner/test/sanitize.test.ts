@@ -8,7 +8,7 @@
 // observes is what the document holds after each way in.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Outliner } from '../src'
-import { bodyTree, mount, opml, topTexts } from './helpers'
+import { KEY, bodyTree, keydown, mount, opml, topTexts } from './helpers'
 
 const HOSTILE = "<img src='x' onerror='window.hit=true' >"
 
@@ -229,6 +229,24 @@ describe('rawHtml is the trusted opt-out', () => {
     expect(headline(o).querySelector('span')?.style.color).toBe('red')
     o.insert('<u>y</u>', undefined, true)
     expect(headline(o, 1).querySelector('u')?.textContent).toBe('y')
+  })
+})
+
+describe('runSelection', () => {
+  it('can be switched off from opKeystroke, as the README tells hosts to', () => {
+    const o = load('1 + 1')
+    o.setCallbacks({
+      opKeystroke: (event) => {
+        if (event.keystroke === 'run-selection') event.captured = true
+      },
+    })
+    o.pasteBin.focus()
+    keydown(KEY.slash, { metaKey: true })
+    expect(bodyTree(o.toOpml())[0].children).toEqual([])
+
+    o.setCallbacks({})
+    keydown(KEY.slash, { metaKey: true })
+    expect(bodyTree(o.toOpml())[0].children).toMatchObject([{ text: '2' }])
   })
 })
 

@@ -6,6 +6,7 @@ import { UP, DOWN, LEFT, RIGHT, FLATUP, FLATDOWN, COMPUTED_HEAD_FIELDS } from '.
 import { NodeAttributes } from './attributes'
 import { NodeRef } from './noderef'
 import { escapeXml } from './util'
+import { encodeQuotes, isAllowedUrl } from './markup'
 import { claim, drop, place } from './caret'
 import {
   childNodes,
@@ -667,8 +668,9 @@ export class Op {
     this.execFormat('strikeThrough')
   }
 
+  /** Link the selection to `url`, unless a click on it would be refused. */
   link(url: string): void {
-    if (!this.inTextMode()) return
+    if (!this.inTextMode() || !isAllowedUrl('link', url)) return
     if (!this.o.eventsEnabled()) {
       this.o.onResume(() => this.link(url))
       return
@@ -676,7 +678,7 @@ export class Op {
     if (!getConcordRange()) this.o.editor.restoreSelection()
     if (getConcordRange()) {
       this.saveState()
-      document.execCommand('createLink', false, url)
+      document.execCommand('createLink', false, encodeQuotes(url))
       this.markChanged()
     }
   }
@@ -686,10 +688,7 @@ export class Op {
   getLineText(): string | null {
     const node = this.getCursor()
     if (!node) return null
-    let text = textOf(node)?.innerHTML ?? ''
-    const m = text.match(/^(.+)<br>\s*$/)
-    if (m) text = m[1]
-    return this.o.editor.unescape(text)
+    return this.o.editor.lineText(node)
   }
 
   setLineText(text: string): boolean {
@@ -858,6 +857,8 @@ export class Op {
 
   // --- insertion ------------------------------------------------------------
 
+  /** @param flInsertRawHtml Trusted HTML only: `insertText` goes into the page
+   *    as is, and any script in it runs. See `Outliner.insert`. */
   insert(insertText: string, insertDirection: Direction = DOWN, flInsertRawHtml?: boolean): HTMLLIElement {
     this.saveState()
     const cursor = this.getCursor()!
@@ -897,11 +898,11 @@ export class Op {
   }
 
   insertImage(url: string): void {
-    if (this.inTextMode()) {
-      document.execCommand('insertImage', false, url)
-    } else {
-      this.insert('<img src="' + url + '">', DOWN, true)
-    }
+    const src = encodeQuotes(url)
+    const markup = `<img src="${src}">`
+    if (!this.inTextMode()) this.insert(markup, DOWN)
+    else if (isAllowedUrl('image', src)) document.execCommand('insertImage', false, src)
+    else document.execCommand('insertText', false, markup)
   }
 
   insertText(text: string): void {
@@ -932,7 +933,7 @@ export class Op {
       ) {
         startingLine = firstLineWithContent + 2
         workflowyParent = editor.makeNode()
-        textOf(workflowyParent)!.innerHTML = lines[firstLineWithContent]
+        textOf(workflowyParent)!.innerHTML = editor.escape(lines[firstLineWithContent])
       }
     }
     for (let i = startingLine; i < lines.length; i++) {
@@ -1479,6 +1480,8 @@ export class Op {
     })
   }
 
+  /** @param flInsertRawHtml Trusted HTML only: headline text goes into the page
+   *    as is, and any script in it runs. See `Outliner.loadOpml`. */
   xmlToOutline(
     xmlText: string | Document,
     flSetFocus = true,

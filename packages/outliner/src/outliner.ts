@@ -398,6 +398,14 @@ export class Outliner {
 
   // --- content I/O ----------------------------------------------------------
 
+  /**
+   * Load an OPML document, replacing the outline.
+   *
+   * Headline text is treated as untrusted (see markup.ts) unless `rawHtml` is
+   * true. **Pass `rawHtml` only for a document your app wrote itself**: every
+   * headline is then assigned to `innerHTML` as is, so any script in it runs
+   * with your page's privileges.
+   */
   loadOpml(opml: string | Document, setFocus = true, rawHtml = false): void {
     // Discard -- never commit -- a title-row edit still in progress. The edit
     // belongs to the document being replaced, so committing it writes one
@@ -471,6 +479,11 @@ export class Outliner {
 
   // --- structure operations -------------------------------------------------
 
+  /**
+   * Insert a headline. `text` is treated as untrusted unless `rawHtml` is true.
+   * **Pass `rawHtml` only for HTML your app wrote itself**: it is assigned to
+   * `innerHTML` as is, so any script in it runs with your page's privileges.
+   */
   insert(text: string, dir?: Direction, rawHtml?: boolean): NodeRef {
     return this.op.setCursorContext(this.op.insert(text, dir, rawHtml))
   }
@@ -685,6 +698,8 @@ export class Outliner {
   toggleComment(): void {
     this.script.toggleComment()
   }
+  /** Run the cursor headline as JavaScript, with your page's privileges, and
+   *  insert the result beneath it. Not for outlines you do not trust. */
   runSelection(): void {
     this.op.runSelection()
   }

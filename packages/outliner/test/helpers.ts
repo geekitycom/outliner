@@ -67,6 +67,7 @@ export const KEY = {
   x: 88,
   z: 90,
   comma: 188,
+  slash: 191,
   leftBracket: 219,
   rightBracket: 221,
 } as const
