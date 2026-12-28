@@ -38,7 +38,7 @@
 // and the reason is written out there.
 import type { Outliner } from './outliner'
 import { iconHtml } from './icons'
-import { textOf } from './dom'
+import { caretToEnd, textOf } from './dom'
 import { claim, drop, holds } from './caret'
 
 interface BuiltRow {
@@ -245,9 +245,23 @@ export class TitleRow {
     this.commit() // for an edit whose focus went away without a blur
   }
 
-  /** Follow the headline being edited to the element that has replaced it. */
-  retarget(rebuilt: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
-    if (this.editTarget) this.editTarget = rebuilt(this.editTarget) ?? this.editTarget
+  /**
+   * Follow the headline being edited to the element that has replaced it. If an
+   * undo changed its text, the edit starts over from there. If the undo took the
+   * headline away, there is nothing left to edit.
+   */
+  retarget(replacement: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
+    const before = this.editTarget
+    if (before) {
+      const after = replacement(before)
+      if (!after) return this.abortEdit()
+      this.editTarget = after
+      const text = this.o.editor.lineText(after)
+      if (text !== this.o.editor.lineText(before)) {
+        this.originalText = this.committedText = this.text.textContent = text
+        if (holds(this.text)) caretToEnd(this.text)
+      }
+    }
     this.refresh()
   }
 

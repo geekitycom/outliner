@@ -268,9 +268,10 @@ export class Outliner {
     this.titleRowCtl.refresh()
   }
 
-  /** Keep an open title-row edit on its headline when a redraw replaces it. */
-  retargetTitleRow(rebuilt: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
-    this.titleRowCtl.retarget(rebuilt)
+  /** Keep an open title-row edit on its headline when a redraw or an undo has put
+   *  other elements in place of the headlines. */
+  retargetTitleRow(replacement: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
+    this.titleRowCtl.retarget(replacement)
   }
 
   /** Write a title-row edit still in progress into the document. */

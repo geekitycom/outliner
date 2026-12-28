@@ -56,6 +56,9 @@ export class Op {
   attributes: NodeAttributes
   private hoistStack: HoistFrame[] = []
   private lastSearch: SearchState | null = null
+  /** Which headline an element shows. Undo and redraw put new elements in place of
+   *  the ones on the page, and this is how the two are matched up. */
+  private readonly headlines = new WeakMap<Element, object>()
 
   constructor(private o: Outliner) {
     this.attributes = new NodeAttributes(o, () => this.getCursor())
@@ -202,6 +205,7 @@ export class Op {
       view = subs
     }
     const all = this.documentNodes()
+    this.sameHeadlines(all, allNodes(tree))
     const hoists = this.hoistStack.map(({ node }) => all.indexOf(node))
     // These say what is going on right now, which is over by the time of an undo.
     for (const passing of ['dirty', 'editing', 'paste', 'draggable', 'drop-sibling', 'drop-child']) {
@@ -211,6 +215,14 @@ export class Op {
     const text = cursor && textOf(cursor)
     const textMode = this.inTextMode()
     return { tree, hoists, textMode, selection: textMode && text ? selectionIn(text) : null }
+  }
+
+  /** Record that `copies` show the same headlines as `nodes`, one by one. */
+  private sameHeadlines(nodes: HTMLLIElement[], copies: HTMLLIElement[]): void {
+    nodes.forEach((node, i) => {
+      if (!this.headlines.has(node)) this.headlines.set(node, {})
+      this.headlines.set(copies[i], this.headlines.get(node)!)
+    })
   }
 
   /** Everything in a snapshot that a save would write. */
@@ -231,7 +243,7 @@ export class Op {
    * in sight, and nothing of the hoist can be left behind in the document.
    */
   undo(): boolean {
-    this.o.flushTitleRow() // the headline it may be renaming is about to go
+    this.o.flushTitleRow() // so that what was typed is part of what is undone
     const { change } = this.o.state
     if (!change) return false
     const now = this.snapshot()
@@ -252,7 +264,9 @@ export class Op {
       if (change.selection && holds(text)) selectIn(text, change.selection)
     }
     if (changed) this.markChanged()
-    this.o.refreshTitleRow()
+    this.o.retargetTitleRow((node) =>
+      nodes.find((restored) => this.headlines.get(restored) === this.headlines.get(node)),
+    )
     return true
   }
 
@@ -1381,6 +1395,7 @@ export class Op {
     const wasChanged = this.changed()
     this.xmlToOutline(xml)
     const after = this.documentNodes()
+    this.sameHeadlines(before, after)
     const rebuilt = (node: HTMLLIElement): HTMLLIElement | undefined => after[before.indexOf(node)]
     // OPML does not say what is expanded inside a collapsed headline, which may be
     // the one the view is hoisted into.

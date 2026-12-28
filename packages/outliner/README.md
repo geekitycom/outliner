@@ -277,6 +277,9 @@ whatever's currently at the top of the view (the real root, or the hoisted
 node), the same as `expand()`/`collapse()` do. Toggling render mode keeps the
 hoist and the cursor where they are.
 
+Deleting the last headline in a hoisted view leaves an empty one in its place, as it
+does at the real root. The rest of the document is not affected.
+
 ### Saving
 
 `await outliner.save(id, url)` posts the document to your server as form fields
@@ -286,9 +289,6 @@ server answers with a 2xx status and nothing was edited while the request was
 out. After any other status the document still counts as unsaved, and `save()`
 returns the server's JSON answer so you can read the error in it. A request that
 gets no answer rejects.
-
-Deleting the last headline in a hoisted view leaves an empty one in its place, as it
-does at the real root. The rest of the document is not affected.
 
 ### Undo
 
@@ -393,6 +393,10 @@ Hoisting, de-hoisting or toggling render mode mid-edit leaves the edit open, so
 the row goes on showing what is being typed, and commits it to the text it began
 on. The row then shows what the view has moved to. Turning the row off mid-edit
 commits the edit too.
+
+`undo()` mid-edit takes back what was typed, as it does with any other text, and
+leaves the edit open. An edit of the document title is not affected, because undo
+covers headlines only.
 
 With `prefs: { readonly: true }` the row **cannot be typed into at all** — not
 merely "typing is discarded on commit" — matching the outline below it, and
