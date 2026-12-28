@@ -243,7 +243,7 @@ export class TitleRow {
   }
 
   /** End the edit without touching the document, e.g. when it is about to be
-   *  replaced, or may no longer be changed. */
+   *  replaced. */
   abortEdit(): void {
     const release = this.release
     if (!release) return
@@ -298,21 +298,13 @@ export class TitleRow {
    * though `build()` had to create the field editable (readonly is not known
    * at that point, and the common case is a writable row).
    *
-   * An edit already open when readonly arrives is *abandoned*, not committed.
-   * This inverts the rule `refresh()` follows, deliberately: everywhere else,
-   * settling an interrupted session as a commit is how text the user typed on
-   * purpose gets kept, and nothing is lost by keeping it. Here, keeping it
-   * would perform exactly the document change that turning readonly on exists
-   * to forbid — and the caller flipping the pref is the application (the file
-   * is locked, this is a preview), not the user finishing a thought. Aborting
-   * also matters for the caret: an open session holds a claim, and a claim left
-   * standing on a field that can no longer be typed into would suspend the
-   * outline's keystroke dispatch with no way left to end it.
+   * An edit already open when readonly arrives is committed: it was typed while
+   * the document could still be changed, and the text of a headline typed at the
+   * same moment is in the document too. It has to end one way or the other. Its
+   * claim would leave the outline suspended behind a field nobody can type in.
    */
   setReadonly(readonly: boolean): void {
-    // Before the attribute flips, while `abortEdit()` can still put the document's
-    // text back into a field the browser will let it write to.
-    if (readonly) this.abortEdit()
+    if (readonly) this.endEdit()
     this.text.setAttribute('contenteditable', readonly ? 'false' : 'true')
     this.element.querySelector('ol')?.classList.toggle('readonly', readonly)
   }

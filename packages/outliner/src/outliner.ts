@@ -351,6 +351,9 @@ export class Outliner {
   prefs(newPrefs?: OutlinerPrefs): OutlinerPrefs {
     const prefs = this.state.prefs
     if (newPrefs) {
+      // While this can still be done: a headline keeps taking text from the browser
+      // for as long as the caret is in it.
+      if (newPrefs.readonly) this.op.setTextMode(false)
       Object.assign(prefs, newPrefs)
       if (prefs.readonly) this.root.classList.add('readonly')
       else this.root.classList.remove('readonly')

@@ -414,10 +414,9 @@ covers headlines only.
 With `prefs: { readonly: true }` the row **cannot be typed into at all** — not
 merely "typing is discarded on commit" — matching the outline below it, and
 whether readonly was set at construction or flipped later with
-`setReadonly()`. Turning readonly on while the row is mid-edit **abandons**
-that edit and restores the text the document holds: keeping it would perform the
-very document change readonly exists to forbid. (This is the one place the row
-does *not* settle an interrupted edit as a commit.)
+`setReadonly()`. Turning readonly on while the user types, in the row or in a
+headline, keeps what was typed until then and accepts nothing more. If that changed
+the document, `hasChanged()` says so, and you can still call `save()`.
 
 It is **deliberately outside the outline's cursor model** — arrow keys never
 land on it, and it's never part of `toOpml()` output (enabling or disabling
