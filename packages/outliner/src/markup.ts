@@ -96,9 +96,47 @@ function parseTag(source: string): Element | null {
   return written === kept || (isImage && written === kept + '/') ? el : null
 }
 
-/** A closing tag (its name captured), or an opening tag with quoted `>`s in it.
- *  This only finds where a tag ends; `parseTag` decides what it means. */
-const TAG = /<\/([a-z]+)>|<[a-z](?:[^<>"']|"[^"]*"|'[^']*')*>/gi
+const CLOSING_TAG = /<\/([a-z]+)>/iy
+/** What an opening tag is made of after its `<`: an `=` with its value, or a run
+ *  of anything else. Only a quote straight after the `=` opens a quoted value,
+ *  the one place a tag may hold a `>`; a quote anywhere else is a character
+ *  like any other. */
+const TAG_PART = /[^<>=]+|=[ \t\n\f\r]*(?:"[^"]*"|'[^']*'|(?![ \t\n\f\r"'])[^ \t\n\f\r<>]*)/y
+
+/**
+ * The tags in `source`, with the name of each closing one. This only finds
+ * where a tag ends; `parseTag` decides what it means.
+ *
+ * `read` is what keeps this linear. A scan that finds no `>` starts again at the
+ * next `<`, and once it reaches a point an earlier scan passed through, it can
+ * only fail the way that one did.
+ */
+function* findTags(source: string): Generator<{ at: number; tag: string; closing?: string }> {
+  const read = new Set<number>()
+  let at = source.indexOf('<')
+  while (at >= 0) {
+    let next = at + 1
+    CLOSING_TAG.lastIndex = at
+    const closing = CLOSING_TAG.exec(source)
+    if (closing) {
+      yield { at, tag: closing[0], closing: closing[1].toLowerCase() }
+      next = CLOSING_TAG.lastIndex
+    } else if (/[a-z]/i.test(source.charAt(next))) {
+      let end = next
+      while (source[end] !== '>' && !read.has(end)) {
+        read.add(end)
+        TAG_PART.lastIndex = end
+        if (!TAG_PART.test(source)) break
+        end = TAG_PART.lastIndex
+      }
+      if (source[end] === '>') {
+        next = end + 1
+        yield { at, tag: source.slice(at, next) }
+      }
+    }
+    at = source.indexOf('<', next)
+  }
+}
 
 /**
  * Turn a headline's text into HTML that is safe to assign to `innerHTML`.
@@ -111,13 +149,12 @@ export function renderInline(source: string): string {
   const open: Array<{ el: Element; at: number }> = []
   let end = 0
 
-  for (const match of source.matchAll(TAG)) {
-    const [tag, closing] = match
-    if (match.index > end) out.push(source.slice(end, match.index))
-    end = match.index + tag.length
+  for (const { at, tag, closing } of findTags(source)) {
+    if (at > end) out.push(source.slice(end, at))
+    end = at + tag.length
 
     if (closing) {
-      const i = open.findIndex(({ el }) => el.localName === closing.toLowerCase())
+      const i = open.findIndex(({ el }) => el.localName === closing)
       const opener = open[i]
       if (opener && opener.at < out.length - 1) {
         for (const part of out.splice(opener.at + 1)) opener.el.append(part)

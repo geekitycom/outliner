@@ -8,6 +8,7 @@
 // observes is what the document holds after each way in.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Outliner } from '../src'
+import { renderInline } from '../src/markup'
 import { KEY, bodyTree, keydown, mount, opml, topTexts } from './helpers'
 
 const HOSTILE = "<img src='x' onerror='window.hit=true' >"
@@ -125,6 +126,38 @@ describe('allowed markup renders and round-trips', () => {
     expect(img.getAttribute('alt')).toBe('A b')
     expect(topTexts(o.toOpml())).toEqual(['<img src="a.png" alt="A b">'])
   })
+
+  it.each([
+    ["<a href=http://example.com/bob's>link</a>", `<a href="http://example.com/bob's">link</a>`],
+    ["<img src=a.png alt=Bob's>", `<img src="a.png" alt="Bob's">`],
+    [`<a href = 'x' title= "a > b">go</a>`, '<a href="x" title="a > b">go</a>'],
+  ])('takes a quote to open a value only straight after the =: %s', (text, saved) => {
+    const o = load(text)
+    expect(headline(o).textContent).not.toContain('<')
+    expect(topTexts(o.toOpml())).toEqual([saved])
+  })
+
+  it.each([
+    ["x<y, that's <b>important</b>, isn't it ->", 'important'],
+    ['<a title="x <b>go</b>', 'go'],
+  ])('renders the bold in %s, whatever the stray < before it', (text, bold) => {
+    const o = load(text)
+    expect(elementsIn(headline(o))).toEqual(['b'])
+    expect(headline(o).querySelector('b')!.textContent).toBe(bold)
+    expect(topTexts(o.toOpml())).toEqual([text])
+  })
+
+  // Each of these makes a scan that starts over at every `<` read to the end of
+  // the text every time. Quadratic work takes minutes at this length.
+  it.each(['<a " ="', `<a ='"<a ="'`, '<a "', "<a '", '<a =', '<a = ', '<a', '<a x="y" ', '<'])(
+    'reads 400,000 characters of %j in one pass',
+    (unit) => {
+      const text = unit.repeat(400_000 / unit.length)
+      const start = performance.now()
+      expect(renderInline(text)).not.toMatch(/<[a-z]/)
+      expect(performance.now() - start).toBeLessThan(2000)
+    },
+  )
 
   it('shows everything as text with render mode off, and saves the same thing', () => {
     const text = '<b>a</b> <img src="a.png">'
