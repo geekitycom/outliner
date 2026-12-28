@@ -114,6 +114,8 @@ pub enum Input {
   /// "This window is gone" is an observation; "therefore skip it" is a
   /// decision, and decisions belong in here.
   Vanished { label: String },
+  /// A window's frontend reported unsaved changes.
+  Edited { label: String },
 }
 
 /// One effect for the adapter in `lib.rs` to carry out, in the order given.
@@ -357,6 +359,7 @@ pub fn advance(pending: Option<&Flow>, input: Input, windows: &Windows) -> Outco
     },
     Input::Resolved { label, response } => resolved(pending, &label, response, windows),
     Input::Vanished { label } => vanished(pending, &label, windows),
+    Input::Edited { .. } => Outcome { pending: pending.cloned(), steps: Vec::new() },
   }
 }
 
@@ -810,6 +813,21 @@ mod tests {
       self
     }
 
+    fn answer(&mut self, label: &str, response: Response) -> &mut Self {
+      self.send(Input::Resolved {
+        label: label.to_string(),
+        response,
+      })
+    }
+
+    /// The window's frontend reports an edit, as `set_dirty` hears it.
+    fn edit(&mut self, label: &str) -> &mut Self {
+      self.dirty.insert(label.to_string(), true);
+      self.send(Input::Edited {
+        label: label.to_string(),
+      })
+    }
+
     /// The labels prompted so far, in order — the walk, as the user saw it.
     fn prompted(&self) -> Vec<&str> {
       self
@@ -912,6 +930,99 @@ mod tests {
     // And the app can still quit afterwards.
     app.send(Input::StartQuit);
     assert_eq!(app.prompted(), vec!["win-1", "win-2", "win-2"]);
+  }
+
+  /// Don't Save, or Save, in one window and then Cancel in another. Only the
+  /// frontend knows whether its document is saved, so whatever it last
+  /// reported still stands and the next quit goes by that.
+  #[test]
+  fn cancelling_a_quit_leaves_answered_windows_as_they_reported() {
+    let mut app = App::new(&[("win-1", true), ("win-2", true)], &["win-1", "win-2"]);
+
+    app.send(Input::StartQuit);
+    app.answer("win-1", Response::Proceed); // Don't Save: still reports dirty
+    app.answer("win-2", Response::Cancel); // or its save failed
+
+    assert!(!app.exited);
+    assert!(app.windows().is_dirty("win-1"), "the discarded edits are still on screen");
+    assert!(app.windows().is_dirty("win-2"));
+
+    app.send(Input::StartQuit);
+    app.answer("win-1", Response::Proceed);
+    app.answer("win-2", Response::Proceed);
+
+    assert_eq!(app.prompted(), vec!["win-1", "win-2", "win-1", "win-2"]);
+    assert!(app.exited);
+  }
+
+  /// A window whose changes were discarded stays dirty until the process
+  /// exits, and is still asked only once.
+  #[test]
+  fn a_quit_asks_no_window_twice() {
+    let mut app = App::new(
+      &[("win-1", true), ("win-2", true), ("win-3", true)],
+      &["win-1", "win-2", "win-3"],
+    );
+
+    app.send(Input::StartQuit);
+    app.answer("win-1", Response::Proceed);
+    app.answer("win-2", Response::Proceed);
+    app.answer("win-3", Response::Proceed);
+
+    assert_eq!(app.prompted(), vec!["win-1", "win-2", "win-3"]);
+    assert!(app.exited);
+    assert_eq!(app.pending, None);
+  }
+
+  /// A window that answered can be closed while the next one is being asked.
+  #[test]
+  fn an_answered_window_that_closes_does_not_hold_up_the_quit() {
+    let mut app = App::new(&[("win-1", true), ("win-2", true)], &["win-1", "win-2"]);
+
+    app.send(Input::StartQuit);
+    app.answer("win-1", Response::Proceed);
+    app.live.retain(|l| l != "win-1");
+    app.answer("win-2", Response::Proceed);
+
+    assert_eq!(app.prompted(), vec!["win-1", "win-2"]);
+    assert!(app.exited);
+  }
+
+  /// An answer covers the changes there were when it was given. An edit made
+  /// after it can be neither lost to the exit nor asked about again in the
+  /// same quit, so the quit stops once the open prompt is answered.
+  #[test]
+  fn an_edit_in_an_answered_window_stops_the_quit() {
+    let mut app = App::new(&[("win-1", true), ("win-2", true)], &["win-1", "win-2"]);
+
+    app.send(Input::StartQuit);
+    app.answer("win-1", Response::Proceed);
+    app.edit("win-1");
+    app.send(Input::StartQuit);
+    assert_eq!(app.prompted(), vec!["win-1", "win-2"], "win-2's prompt is still open");
+
+    app.answer("win-2", Response::Proceed);
+    assert_eq!(app.prompted(), vec!["win-1", "win-2"]);
+    assert!(!app.exited);
+    assert_eq!(app.pending, None);
+    assert!(app.windows().is_dirty("win-1"));
+
+    app.send(Input::StartQuit);
+    assert_eq!(app.prompted(), vec!["win-1", "win-2", "win-1"]);
+  }
+
+  /// Edits elsewhere are no reason to stop: that window has yet to be asked.
+  #[test]
+  fn an_edit_in_a_window_not_yet_asked_does_not_stop_the_quit() {
+    let mut app = App::new(&[("win-1", true), ("win-2", false)], &["win-1", "win-2"]);
+
+    app.send(Input::StartQuit);
+    app.edit("win-2");
+    app.answer("win-1", Response::Proceed);
+    app.answer("win-2", Response::Proceed);
+
+    assert_eq!(app.prompted(), vec!["win-1", "win-2"]);
+    assert!(app.exited);
   }
 
   /// A window can vanish between two answers — the user closes it through
