@@ -15,6 +15,7 @@ interface Host {
   hoist(): boolean
   go(dir: string): boolean
   expandEverything(): void
+  redraw(): void
 }
 type W = { outliner: Host; Outliner: { createOutliner(el: Element): Host } }
 
@@ -172,6 +173,44 @@ test.describe('readonly on and off', () => {
     await lock(page, true)
     await page.mouse.click(600, 600)
     await page.keyboard.type('refused')
+    await lock(page, false)
+    await page.keyboard.type('X')
+    expect(await saved(page)).toBe('Doc|top|plXan|one|two|last')
+  })
+
+  test('text that comes without a key press is refused too', async ({ page }) => {
+    await open(page)
+    await caretIn(page, HEADLINE, 'plan')
+    await lock(page, true)
+    await page.keyboard.insertText('\u{1f600}') // an emoji picker or dictation
+    expect(await saved(page)).toBe('Doc|top|plan|one|two|last')
+  })
+
+  test('a paste just before it is kept', async ({ page }) => {
+    await open(page)
+    await caretIn(page, HEADLINE, 'plan')
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.press('ControlOrMeta+c')
+    await page.keyboard.press('End')
+    // The outliner reads a paste a moment after the browser has made it.
+    await page.evaluate(() =>
+      document.addEventListener('paste', () =>
+        setTimeout(() => (window as unknown as W).outliner.setReadonly(true)),
+      ),
+    )
+    await page.keyboard.press('ControlOrMeta+v')
+    await page.waitForTimeout(50)
+    expect(await saved(page)).toBe('Doc|top|planplan|one|two|last')
+  })
+
+  test('drawing the outline again meanwhile does not move the caret', async ({ page }) => {
+    await open(page)
+    await caretIn(page, HEADLINE, 'plan')
+    await lock(page, true)
+    await run(page, (o) => {
+      o.redraw()
+      o.redraw()
+    })
     await lock(page, false)
     await page.keyboard.type('X')
     expect(await saved(page)).toBe('Doc|top|plXan|one|two|last')
