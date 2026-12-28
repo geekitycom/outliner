@@ -39,6 +39,11 @@ export function childNodes(el: Element): HTMLLIElement[] {
   ) as HTMLLIElement[]
 }
 
+/** Every headline under `root`, in document order. */
+export function allNodes(root: ParentNode): HTMLLIElement[] {
+  return Array.from(root.querySelectorAll<HTMLLIElement>('.concord-node'))
+}
+
 /** First direct child element matching a tag/class selector. */
 export function directChild(el: Element, selector: string): HTMLElement | null {
   for (const c of Array.from(el.children)) {
@@ -154,6 +159,38 @@ export function applyRange(range: Range): void {
   if (!sel) return
   sel.removeAllRanges()
   sel.addRange(range)
+}
+
+/** The selection inside `field`, in characters from its start, or null. */
+export function selectionIn(field: Element): { start: number; end: number } | null {
+  const sel = window.getSelection()
+  if (!sel?.rangeCount) return null
+  const range = sel.getRangeAt(0)
+  if (!field.contains(range.commonAncestorContainer)) return null
+  const before = document.createRange()
+  before.setStart(field, 0)
+  before.setEnd(range.startContainer, range.startOffset)
+  const start = before.toString().length
+  return { start, end: start + range.toString().length }
+}
+
+/** Select between two character offsets in `field`. */
+export function selectIn(field: Element, { start, end }: { start: number; end: number }): void {
+  const range = document.createRange()
+  range.selectNodeContents(field)
+  range.collapse(true)
+  const texts = document.createTreeWalker(field, NodeFilter.SHOW_TEXT)
+  let passed = 0
+  while (texts.nextNode()) {
+    const text = texts.currentNode as Text
+    if (start >= passed && start <= passed + text.length) range.setStart(text, start - passed)
+    if (end >= passed && end <= passed + text.length) {
+      range.setEnd(text, end - passed)
+      break
+    }
+    passed += text.length
+  }
+  applyRange(range)
 }
 
 /**

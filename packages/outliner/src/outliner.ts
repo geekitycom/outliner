@@ -23,6 +23,17 @@ import { register } from './runtime'
 import { place, registerOutline, suspended } from './caret'
 import type { OutlineOwner } from './caret'
 
+/** The document at one moment, and how it was being looked at. */
+export interface Snapshot {
+  /** The whole document's headlines, whatever was hoisted. */
+  tree: DocumentFragment
+  /** The hoisted headlines, outermost first, by their place in the document. */
+  hoists: number[]
+  textMode: boolean
+  /** The selection in the cursor headline, in characters from its start. */
+  selection: { start: number; end: number } | null
+}
+
 export interface InstanceState {
   prefs: OutlinerPrefs
   callbacks: OutlinerCallbacks
@@ -38,11 +49,11 @@ export interface InstanceState {
   changed: boolean
   /** Goes up on every change, so a save can tell whether there were any since. */
   revision: number
-  change: HTMLElement[] | null
-  changeTextMode: boolean
-  changeRange?: Range
-  draggingChange: HTMLElement[] | null
-  currentChange: HTMLElement[] | null
+  /** What undo goes back to. */
+  change: Snapshot | null
+  /** What undo will go back to if the browser goes ahead and changes some text. */
+  beforeTyping: Snapshot | null
+  draggingChange: Snapshot | null
   clipboard: HTMLLIElement[] | null
   dragging: boolean
   mousedown: boolean
@@ -117,10 +128,8 @@ export class Outliner {
       changed: false,
       revision: 0,
       change: null,
-      changeTextMode: false,
-      changeRange: undefined,
+      beforeTyping: null,
       draggingChange: null,
-      currentChange: null,
       clipboard: null,
       dragging: false,
       mousedown: false,
@@ -262,6 +271,11 @@ export class Outliner {
   /** Keep an open title-row edit on its headline when a redraw replaces it. */
   retargetTitleRow(rebuilt: (node: HTMLLIElement) => HTMLLIElement | undefined): void {
     this.titleRowCtl.retarget(rebuilt)
+  }
+
+  /** Write a title-row edit still in progress into the document. */
+  flushTitleRow(): void {
+    this.titleRowCtl.flush()
   }
 
   /** Subscribe to authored head-data changes (see `fireHeadChange`). Internal
@@ -435,6 +449,8 @@ export class Outliner {
     // (render-mode toggle) also goes through xmlToOutline, and there the
     // document is the *same* one, so there's nothing stale to discard.
     this.titleRowCtl.abortEdit()
+    // Undoing past a load would put the last document's headlines in this one.
+    this.state.change = null
     this.op.xmlToOutline(opml, setFocus, rawHtml)
   }
 

@@ -1,6 +1,6 @@
 // The operations layer. Ported from Concord's ConcordOp. Every method acts on
 // the live bar cursor (`.concord-cursor`).
-import type { Outliner } from './outliner'
+import type { Outliner, Snapshot } from './outliner'
 import type { Direction, FindOptions, OpmlHeaders } from './types'
 import { UP, DOWN, LEFT, RIGHT, FLATUP, FLATDOWN, COMPUTED_HEAD_FIELDS } from './constants'
 import { NodeAttributes } from './attributes'
@@ -9,14 +9,17 @@ import { escapeXml } from './util'
 import { declarationsOn, startTag } from './namespaces'
 import type { Declarations } from './namespaces'
 import { encodeQuotes, isAllowedUrl } from './markup'
-import { claim, drop, place } from './caret'
+import { claim, drop, holds, place } from './caret'
 import {
+  allNodes,
   childNodes,
   childOl,
   getConcordRange,
   nodeParents,
   nextNode,
   prevNode,
+  selectIn,
+  selectionIn,
   splitHtml,
   textOf,
 } from './dom'
@@ -174,50 +177,83 @@ export class Op {
     return true
   }
 
+  /** Make the document as it is now what `undo()` goes back to. */
   saveState(): boolean {
-    this.o.state.change = this.o.editor.cloneChildren()
-    this.o.state.changeTextMode = this.inTextMode()
-    if (this.inTextMode()) {
-      const range = getConcordRange()
-      this.o.state.changeRange = range ? range.cloneRange() : undefined
-    } else {
-      this.o.state.changeRange = undefined
-    }
+    this.o.state.change = this.snapshot()
+    this.o.state.beforeTyping = null
     return true
   }
 
+  /**
+   * Copy the whole document, hoisted or not, and the state of the view.
+   *
+   * The copy is put together through `documentSubs` without moving a live node:
+   * this runs on every edit, and a headline that leaves the page for a moment
+   * loses the caret that is typing in it.
+   */
+  snapshot(): Snapshot {
+    const copies = (nodes: HTMLLIElement[]) => nodes.map((n) => n.cloneNode(true))
+    const tree = document.createDocumentFragment()
+    tree.append(...copies(this.documentSubs(null)))
+    let view: ParentNode = tree
+    for (const { node, stash } of this.hoistStack) {
+      const subs = childOl(allNodes(view)[allNodes(stash).indexOf(node)], true)!
+      subs.replaceChildren(...copies(this.documentSubs(node)))
+      view = subs
+    }
+    const all = this.documentNodes()
+    const hoists = this.hoistStack.map(({ node }) => all.indexOf(node))
+    // These say what is going on right now, which is over by the time of an undo.
+    for (const passing of ['dirty', 'editing', 'paste', 'draggable', 'drop-sibling', 'drop-child']) {
+      tree.querySelectorAll('.' + passing).forEach((el) => el.classList.remove(passing))
+    }
+    const cursor = this.getCursor()
+    const text = cursor && textOf(cursor)
+    const textMode = this.inTextMode()
+    return { tree, hoists, textMode, selection: textMode && text ? selectionIn(text) : null }
+  }
+
+  /** Everything in a snapshot that a save would write. */
+  private saved({ tree }: Snapshot): string {
+    const expanded = allNodes(tree).map(
+      (n) => childNodes(n).length > 0 && !n.classList.contains('collapsed'),
+    )
+    const top = Array.from(tree.children) as HTMLLIElement[]
+    return top.map((n) => this.o.editor.opmlLine(n, new Map())).join('') + expanded.join()
+  }
+
+  /**
+   * Put the document back as it was before the last edit. There is one step, and
+   * it is its own redo.
+   *
+   * The view goes back too: undoing an edit made before a hoist leaves the hoist,
+   * and undoing one made inside it returns there. What is undone is then always
+   * in sight, and nothing of the hoist can be left behind in the document.
+   */
   undo(): boolean {
-    const stateBefore = this.o.editor.cloneChildren()
-    const textModeBefore = this.inTextMode()
-    let beforeRange: Range | undefined
-    if (this.inTextMode()) {
-      const range = getConcordRange()
-      if (range) beforeRange = range.cloneRange()
+    this.o.flushTitleRow() // the headline it may be renaming is about to go
+    const { change } = this.o.state
+    if (!change) return false
+    const now = this.snapshot()
+    const changed = this.saved(change) !== this.saved(now)
+    this.o.state.change = now
+
+    const nodes = allNodes(change.tree)
+    this.root.replaceChildren(change.tree)
+    this.hoistStack = []
+    for (const i of change.hoists) this.hoistStack.push(this.applyHoist(nodes[i]))
+    this.setTextMode(change.textMode)
+    const cursor = this.getCursor()
+    const text = cursor && textOf(cursor)
+    if (!this.inTextMode()) {
+      this.o.pasteBinFocus()
+    } else if (text) {
+      this.o.editor.edit(cursor)
+      if (change.selection && holds(text)) selectIn(text, change.selection)
     }
-    const restored = this.o.state.change
-    if (restored) {
-      const changed =
-        restored.length !== stateBefore.length ||
-        restored.some((el, i) => !el.isEqualNode(stateBefore[i]))
-      this.root.replaceChildren(...restored)
-      this.setTextMode(this.o.state.changeTextMode)
-      if (this.inTextMode()) {
-        this.focusCursor()
-        const range = this.o.state.changeRange
-        if (range) this.o.editor.restoreSelection(range)
-      }
-      this.o.state.change = stateBefore
-      this.o.state.changeTextMode = textModeBefore
-      this.o.state.changeRange = beforeRange
-      if (changed) this.markChanged()
-      // Defensive: undo() restores root's children, which -- while hoisted
-      // -- are the hoisted headline's own children, not its text. The title
-      // row's text isn't reachable through this snapshot today, but refresh
-      // anyway so it can never go stale if that ever changes.
-      this.o.refreshTitleRow()
-      return true
-    }
-    return false
+    if (changed) this.markChanged()
+    this.o.refreshTitleRow()
+    return true
   }
 
   // --- expand / collapse ----------------------------------------------------
@@ -439,10 +475,9 @@ export class Op {
 
   /** Inverse of `applyHoist`: current root children go back under `frame.node`, and the stashed siblings return to root. Pure DOM — no cursor/callback side effects. */
   private undoHoist(frame: HoistFrame): void {
-    const ol = childOl(frame.node, true)!
-    ol.replaceChildren()
-    while (this.root.firstChild) ol.appendChild(this.root.firstChild)
-    while (frame.stash.firstChild) this.root.appendChild(frame.stash.firstChild)
+    // In front of anything an app has inserted under the headline meanwhile.
+    childOl(frame.node, true)!.prepend(...this.root.childNodes)
+    this.root.append(...frame.stash.childNodes)
   }
 
   /**
@@ -456,7 +491,9 @@ export class Op {
   documentSubs(node: HTMLLIElement | null): HTMLLIElement[] {
     const level = node ? this.hoistStack.findIndex((frame) => frame.node === node) + 1 : 0
     if (node && level === 0) return childNodes(node)
-    return childNodes(this.hoistStack[level]?.stash ?? this.root)
+    const subs = childNodes(this.hoistStack[level]?.stash ?? this.root)
+    // An app can still insert under a hoisted headline through a NodeRef.
+    return node ? [...subs, ...childNodes(node)] : subs
   }
 
   /** Every headline of the complete document, from top to bottom. */
@@ -703,6 +740,7 @@ export class Op {
     if (!node) return false
     const t = textOf(node)
     if (t) t.innerHTML = this.o.editor.escape(text)
+    this.markChanged()
     return true
   }
 
@@ -712,8 +750,7 @@ export class Op {
     const text = cursor ? textOf(cursor) : null
     const range = getConcordRange()
     if (!text || !range || !text.contains(range.endContainer)) return
-    this.saveState()
-    const unsplit = this.o.state.change
+    const unsplit = this.snapshot()
     const { editor } = this.o
     const [left, right] = splitHtml(text, range).map((html) => editor.savedText(html))
     text.innerHTML = editor.escape(left)
@@ -922,8 +959,11 @@ export class Op {
     const src = encodeQuotes(url)
     const markup = `<img src="${src}">`
     if (!this.inTextMode()) this.insert(markup, DOWN)
-    else if (isAllowedUrl('image', src)) document.execCommand('insertImage', false, src)
-    else document.execCommand('insertText', false, markup)
+    else {
+      this.saveState()
+      if (isAllowedUrl('image', src)) document.execCommand('insertImage', false, src)
+      else document.execCommand('insertText', false, markup)
+    }
   }
 
   insertText(text: string): void {
@@ -1127,7 +1167,7 @@ export class Op {
     } else {
       const first = this.root.querySelector('.concord-node') as HTMLLIElement | null
       if (first) this.setCursor(first)
-      else this.wipe()
+      else this.startBlank()
     }
   }
 
@@ -1357,8 +1397,10 @@ export class Op {
   runSelection(): void {
     // eslint-disable-next-line no-eval
     const value = eval(this.getLineText() ?? '')
+    const before = this.snapshot()
     this.deleteSubs()
     this.insert(String(value), RIGHT)
+    this.o.state.change = before
     this.o.script.makeComment()
     this.go(LEFT, 1)
   }
@@ -1380,14 +1422,19 @@ export class Op {
     this.markChanged()
   }
 
-  wipe(): void {
-    this.hoistStack = []
-    if (this.root.querySelectorAll('.concord-node').length > 0) this.saveState()
-    this.root.replaceChildren()
+  /** Leave one empty headline in view, with the cursor on it. */
+  private startBlank(): void {
     const node = this.o.editor.makeNode()
-    this.root.appendChild(node)
+    this.root.replaceChildren(node)
     this.setTextMode(false)
     this.setCursor(node)
+  }
+
+  /** Empty the whole document, hoisted or not. */
+  wipe(): void {
+    if (this.root.querySelectorAll('.concord-node').length > 0) this.saveState()
+    this.hoistStack = []
+    this.startBlank()
     this.markChanged()
     // Clearing hoistStack above can switch the title row from "hoisted
     // headline" back to "document title" even though the title text itself
@@ -1591,7 +1638,6 @@ export class Op {
         }
       }
     }
-    this.o.state.currentChange = this.o.editor.cloneChildren()
     return true
   }
 

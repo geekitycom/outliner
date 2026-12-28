@@ -79,6 +79,7 @@ export function handleKeydown(event: KeyboardEvent): void {
 
     case 'meta-backspace': {
       const cmdBackspace = (): boolean => {
+        const before = op.snapshot()
         const rightString = op.getLineText() ?? ''
         if (op.countSubs() > 0) return false
         if (!op.go(UP, 1)) return false
@@ -89,6 +90,7 @@ export function handleKeydown(event: KeyboardEvent): void {
         op.setLineText((op.getLineText() ?? '') + rightString)
         op.go(DOWN, 1)
         op.deleteLine()
+        o.state.change = before
         return true
       }
       if (!cmdBackspace()) beep()
@@ -155,6 +157,7 @@ export function handleKeydown(event: KeyboardEvent): void {
         keyCaptured = true
         const cursor = op.getCursor()
         if (cursor) {
+          const before = op.snapshot()
           const cloned = cursor.cloneNode(true) as HTMLLIElement
           cloned.classList.remove('concord-cursor', 'selected', 'dirty', 'collapsed')
           op.setLineText('')
@@ -163,6 +166,7 @@ export function handleKeydown(event: KeyboardEvent): void {
           cursor.insertAdjacentElement('beforebegin', cloned)
           op.attributes.makeEmpty()
           op.deleteSubs()
+          o.state.change = before
           op.focusCursor()
           o.fireCallback('opInsert', op.setCursorContext(cursor))
         }

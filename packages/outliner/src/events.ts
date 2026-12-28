@@ -165,16 +165,22 @@ export function bindEvents(o: Outliner): void {
   // Heard from the browser, not guessed from key presses: a cut, dictation or an
   // emoji picker changes text with no key press that says so. `dirty` marks a
   // headline whose text from before this run of typing is already saved for undo.
+  // Saved only once text does change: Backspace at the start of a line announces
+  // itself and then does nothing, and must not use up the undo.
   root.addEventListener('beforeinput', (e) => {
     if (suspended() || readonly()) return
     const node = closestNode(e.target as Element)
     if (!node || node.classList.contains('dirty')) return
-    op.saveState()
-    node.classList.add('dirty')
+    o.state.beforeTyping = op.snapshot()
   })
 
-  root.addEventListener('input', () => {
+  root.addEventListener('input', (e) => {
     if (suspended() || readonly()) return
+    if (o.state.beforeTyping) {
+      o.state.change = o.state.beforeTyping
+      o.state.beforeTyping = null
+      closestNode(e.target as Element)?.classList.add('dirty')
+    }
     op.markChanged()
   })
 

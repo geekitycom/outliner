@@ -95,6 +95,8 @@ describe('undo across a change of hoist', () => {
     o.undo()
     o.undo()
     expect(text(o)).toEqual(['P', '-C1', '--g', '-c2', 'q'])
+    field.blur()
+    expect(text(o)).toEqual(['P', '-C1', '--g', '-c2', 'q'])
   })
 })
 

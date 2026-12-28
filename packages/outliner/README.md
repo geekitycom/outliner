@@ -287,6 +287,20 @@ out. After any other status the document still counts as unsaved, and `save()`
 returns the server's JSON answer so you can read the error in it. A request that
 gets no answer rejects.
 
+Deleting the last headline in a hoisted view leaves an empty one in its place, as it
+does at the real root. The rest of the document is not affected.
+
+### Undo
+
+There is one undo step, and it is its own redo: a second `undo()` puts the edit back.
+
+`undo()` restores the whole document, and with it the view the edit was made in: the
+hoist, the mode and the caret. If you edit a headline, hoist, and then undo, the
+outline de-hoists to show the edit undone. If you edit inside a hoist, de-hoist, and
+then undo, the outline hoists again. `undo()` marks the document changed only if it
+changes something that `toOpml()` saves. `loadOpml()` clears the undo step, so an
+undo cannot bring back headlines from the document that was open before.
+
 ### Head data
 
 An OPML document's `<head>` — title plus whatever else was written there — is
@@ -320,6 +334,17 @@ them into the authored map, so `getHeaders()` never reports them, including
 after a save → load round trip. `setHeaders()` silently ignores an attempt
 to set one of these names, for the same reason. Any other field, known or
 not, round-trips through `<head>` untouched.
+
+**Namespaces.** `toOpml()` writes back the `xmlns` declarations that a file had on
+`<opml>`, `<head>`, `<body>`, headlines and `<head>` fields. A headline with
+prefixed attributes keeps their namespaces when you move it, or paste it into
+another document. You can also set a prefixed name yourself, with
+`attributes.setOne('x:foo', ...)` or `setHeaders()`. It takes the declaration that
+the document has for that prefix. If the document has none, `toOpml()` declares the
+prefix with a placeholder, `urn:undeclared-prefix:x`, so that the file still opens.
+To set the real namespace, set an `xmlns:x` attribute on the same headline. In a
+name that XML does not allow, such as `my note`, each character that is not allowed
+is saved as `_`.
 
 **Reacting to a head change.** `OutlinerCallbacks.opHeadChange(headers)`
 (alongside `opInsert`/`opExpand`/`opReorg`/…, see `setCallbacks()`) fires

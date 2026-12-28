@@ -59,7 +59,7 @@ export class Editor {
   }
 
   dragMode(): void {
-    this.o.state.draggingChange = this.cloneChildren()
+    this.o.state.draggingChange = this.o.op.snapshot()
     this.root.classList.add('dragging')
     this.o.state.dragging = true
   }
@@ -68,8 +68,6 @@ export class Editor {
     if (this.o.state.dragging) {
       this.o.op.markChanged()
       this.o.state.change = this.o.state.draggingChange
-      this.o.state.changeTextMode = false
-      this.o.state.changeRange = undefined
     }
     this.root
       .querySelectorAll('.draggable, .drop-sibling, .drop-child')
@@ -79,14 +77,6 @@ export class Editor {
     this.root.classList.remove('dragging')
     this.o.state.dragging = false
     this.o.state.mousedown = false
-  }
-
-  /** Deep-clone the root's children (undo/drag snapshot). Attributes ride along
-   *  in `data-opml`; events are delegated, so no handler copying is needed. */
-  cloneChildren(): HTMLElement[] {
-    return Array.from(this.root.children).map(
-      (c) => c.cloneNode(true) as HTMLElement,
-    )
   }
 
   edit(node: HTMLLIElement, empty?: boolean): void {
