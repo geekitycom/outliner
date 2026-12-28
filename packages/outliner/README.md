@@ -304,6 +304,12 @@ out. After any other status the document still counts as unsaved, and `save()`
 returns the server's JSON answer so you can read the error in it. A request that
 gets no answer rejects.
 
+### Mouse buttons
+
+Pressing any mouse button on a headline's text puts the caret there, and typing goes
+into that headline. The right button is different if you set `prefs.contextMenu`: it
+selects the headline and opens your menu, and typing then replaces the headline.
+
 ### Undo
 
 There is one undo step, and it is its own redo: a second `undo()` puts the edit back.

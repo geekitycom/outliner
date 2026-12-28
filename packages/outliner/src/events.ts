@@ -290,12 +290,14 @@ export function bindEvents(o: Outliner): void {
       }
       return
     }
-    if (e.button === 0) {
+    const textEl = target.closest('.concord-text')
+    // The browser puts the caret where any button is pressed, so the cursor has to
+    // follow. With a menu of the app's own, `onContextMenu` selects the headline.
+    if (e.button === 0 || (textEl && !(e.button === 2 && o.prefs().contextMenu))) {
       if (o.state.dropdown) {
         editor.hideContextMenu()
-        return
+        if (e.button === 0) return
       }
-      const textEl = target.closest('.concord-text')
       if (textEl) {
         const node = closestNode(textEl)
         if (node) {
