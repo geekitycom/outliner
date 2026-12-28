@@ -165,6 +165,18 @@ describe('undo and the changed flag', () => {
     expect(o.hasChanged()).toBe(false)
   })
 
+  it('leaves it unchanged when what is expanded is out of sight, so not saved', () => {
+    const o = mount(NESTED)
+    o.hoist()
+    o.op.saveState()
+    o.expand() // c1, inside p, which is collapsed
+    const saved = o.toOpml()
+    o.clearChanged()
+    o.undo()
+    expect(o.toOpml()).toBe(saved)
+    expect(o.hasChanged()).toBe(false)
+  })
+
   it('marks it changed when a headline comes back expanded', () => {
     const o = mount(NESTED)
     o.op.saveState()
