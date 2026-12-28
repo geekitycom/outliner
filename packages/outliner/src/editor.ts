@@ -166,7 +166,7 @@ export class Editor {
    *  browsers leave at the end of an edited line. That has to be recognized
    *  before unescaping, while it still differs from a `<br>` the user wrote. */
   savedText(html: string): string {
-    return this.unescape(html.match(/^(.+)<br>\s*$/)?.[1] ?? html)
+    return this.unescape(html.match(/^([^]+)<br>\s*$/)?.[1] ?? html)
   }
 
   opmlLine(node: HTMLLIElement, indent = 0, flsubsonly = false): string {
@@ -203,7 +203,7 @@ export class Editor {
 
   textLine(node: HTMLLIElement, indent = 0): string {
     let text = '\t'.repeat(indent)
-    text += this.unescape(textOf(node)?.innerHTML ?? '')
+    text += this.lineText(node)
     text += '\n'
     for (const sub of childNodes(node)) text += this.textLine(sub, indent + 1)
     return text

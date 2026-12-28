@@ -277,7 +277,7 @@ export class TitleRow {
 
   private currentText(): string {
     const node = this.o.op.hoistedNode()
-    if (node) return this.o.editor.unescape(textOf(node)?.innerHTML ?? '')
+    if (node) return this.o.editor.lineText(node)
     return this.o.op.getTitle()
   }
 }

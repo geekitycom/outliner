@@ -177,6 +177,17 @@ describe('allowed markup renders and round-trips', () => {
   })
 })
 
+describe('the <br> a browser leaves at the end of an edited line', () => {
+  it.each(['one', 'one\ntwo', '<b>one</b>'])('is not saved with %j', (text) => {
+    const o = load('a')
+    o.setLineText(text)
+    headline(o).append(document.createElement('br'))
+    expect(o.getLineText()).toBe(text)
+    expect(topTexts(o.toOpml())).toEqual([text])
+    expect(o.toText()).toBe(text + '\n')
+  })
+})
+
 describe('every way text gets in applies the same rule', () => {
   it('setLineText', () => {
     const o = load('a')
