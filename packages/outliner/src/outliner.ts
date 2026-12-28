@@ -471,6 +471,9 @@ export class Outliner {
     // (render-mode toggle) also goes through xmlToOutline, and there the
     // document is the *same* one, so there's nothing stale to discard.
     this.titleRowCtl.abortEdit()
+    // A headline being dragged is of the last document too. Nothing has moved yet.
+    this.state.dragging = false
+    this.editor.dragModeExit()
     // Undoing past a load would put the last document's headlines in this one.
     this.state.change = null
     return this.op.xmlToOutline(doc, setFocus, rawHtml)
