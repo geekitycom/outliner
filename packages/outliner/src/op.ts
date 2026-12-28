@@ -930,7 +930,7 @@ export class Op {
     let lastNode: HTMLLIElement | null = null
     let parent: HTMLLIElement | null = null
     const parents: Record<number, HTMLLIElement> = {}
-    const lines = text.split('\n')
+    const lines = text.split(/\r\n|[\n\r\u2028\u2029]/)
     let workflowy = true
     let workflowyParent: HTMLLIElement | null = null
 

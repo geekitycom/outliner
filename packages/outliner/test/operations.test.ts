@@ -187,4 +187,23 @@ describe('insertText (multi-line parser)', () => {
     o.insertText('one\ntwo\nthree')
     expect(topTexts(o.toOpml())).toEqual(['root', 'one', 'two', 'three'])
   })
+
+  it.each([
+    ['CRLF', 'one\r\ntwo\r\nthree'],
+    ['CR', 'one\rtwo\rthree'],
+    ['U+2028 and U+2029', 'one\u2028two\u2029three'],
+  ])('ends a line at %s', (_name, text) => {
+    const o = mount(opml('<outline text="root"/>'))
+    o.insertText(text)
+    expect(topTexts(o.toOpml())).toEqual(['root', 'one', 'two', 'three'])
+  })
+
+  it('recognizes a Workflowy paste with CRLF line ends', () => {
+    const o = mount(opml('<outline text="root"/>'))
+    o.insertText('Heading\r\n\r\n- one\r\n- two')
+    expect(bodyTree(o.toOpml())[1]).toMatchObject({
+      text: 'Heading',
+      children: [{ text: 'one' }, { text: 'two' }],
+    })
+  })
 })
